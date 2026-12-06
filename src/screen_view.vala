@@ -9,6 +9,8 @@ namespace Singularity.Apps.Nearby {
         private Button show_btn;
         private Label problem;
         private string screen_id = "";
+        private bool connecting = false;
+        private const uint CONNECT_LIMIT = 60;
 
         public ScreenView() {
             Object(orientation: Orientation.VERTICAL, spacing: 0);
@@ -61,6 +63,8 @@ namespace Singularity.Apps.Nearby {
             var screens = ScreenTargets.get_default();
             screens.changed.connect(() => update());
             screens.failed.connect((reason) => {
+                connecting = false;
+                update();
                 problem.label = _("Could not show the screen: %s").printf(reason);
                 problem.visible = true;
             });
@@ -68,6 +72,7 @@ namespace Singularity.Apps.Nearby {
 
         public void show_screen(string id) {
             screen_id = id;
+            connecting = false;
             problem.visible = false;
             update();
         }
@@ -87,7 +92,14 @@ namespace Singularity.Apps.Nearby {
                 return;
             }
             bool shown = ScreenTargets.get_default().is_showing(t);
+            if (shown) connecting = false;
             name_label.label = t.name;
+            if (connecting) {
+                status_label.label = _("Connecting…");
+                show_btn.label = _("Show Your Screen");
+                show_btn.sensitive = false;
+                return;
+            }
             status_label.label = shown ? _("Showing your screen") : t.description();
             show_btn.label = shown ? _("Stop Showing") : _("Show Your Screen");
             show_btn.sensitive = true;
@@ -102,8 +114,17 @@ namespace Singularity.Apps.Nearby {
                 screens.stop.begin();
                 return;
             }
-            status_label.label = _("Connecting…");
+            connecting = true;
+            update();
+            string id = t.id;
             screens.show.begin(t);
+            Timeout.add_seconds(CONNECT_LIMIT, () => {
+                if (screen_id == id && connecting) {
+                    connecting = false;
+                    update();
+                }
+                return Source.REMOVE;
+            });
         }
     }
 }
