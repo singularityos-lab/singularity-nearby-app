@@ -16,6 +16,7 @@ namespace Singularity.Apps.Nearby {
         private NotificationsView notifications_view;
         private ReceivedView received_view;
         private PairingView pairing_view;
+        private ScreenView screen_view;
         private Button back_bubble;
         private Button new_message_bubble;
         private Button clear_bubble;
@@ -82,7 +83,14 @@ namespace Singularity.Apps.Nearby {
             pairing_view.device_chosen.connect((id) => show_pairing(id));
             stack.add_named(pairing_view, "pairing");
 
+            screen_view = new ScreenView();
+            stack.add_named(screen_view, "screen");
+
             set_content(stack);
+
+            var screens = ScreenTargets.get_default();
+            screens.changed.connect(() => sync());
+            screens.search.begin();
 
             back_bubble = add_bubble_icon("go-previous-symbolic", _("Back"), () => go_back());
             new_message_bubble = add_bubble_icon("mail-message-new-symbolic", _("New Message"), () => messages_view.new_message());
@@ -124,7 +132,7 @@ namespace Singularity.Apps.Nearby {
 
         private void update_bubbles() {
             string page = stack.visible_child_name ?? "";
-            back_bubble.visible = page == "messages" || page == "notifications" || (page == "pairing" && history.size > 0);
+            back_bubble.visible = page == "messages" || page == "notifications" || ((page == "pairing" || page == "screen") && history.size > 0);
             new_message_bubble.visible = page == "messages";
             folder_bubble.visible = page == "received";
             clear_bubble.visible = page == "received" && received_view.count > 0;
@@ -139,6 +147,7 @@ namespace Singularity.Apps.Nearby {
             if (history.size > 0) {
                 string prev = history.remove_at(history.size - 1);
                 if (prev.has_prefix("device:")) show_device(prev.substring(7), false);
+                else if (prev.has_prefix("screen:")) show_screen(prev.substring(7), false);
                 else if (prev == "received") show_received(false);
                 else show_welcome();
                 return;
@@ -148,7 +157,9 @@ namespace Singularity.Apps.Nearby {
 
         private void remember() {
             string page = stack.visible_child_name ?? "";
-            string key = page == "device" ? "device:" + selected : page;
+            string key = page;
+            if (page == "device") key = "device:" + selected;
+            if (page == "screen") key = "screen:" + selected;
             if (key == "welcome" || key == "pairing" || key == "") return;
             if (history.size > 0 && history[history.size - 1] == key) return;
             history.add(key);
@@ -181,6 +192,13 @@ namespace Singularity.Apps.Nearby {
             if (selected != id) selected = id;
             device_view.show_device(id);
             set_page("device");
+        }
+
+        public void show_screen(string id, bool push = true) {
+            if (push && stack.visible_child_name != "screen") remember();
+            selected = id;
+            screen_view.show_screen(id);
+            set_page("screen");
         }
 
         public void show_messages(string id) {
@@ -329,6 +347,11 @@ namespace Singularity.Apps.Nearby {
             foreach (var d in mine) sig.append("%s|%s|%d|%d|%d;".printf(d.id, d.name, d.reachable ? 1 : 0, d.battery, d.notification_count));
             sig.append("#");
             foreach (var d in others) sig.append("%s|%s|%s;".printf(d.id, d.name, d.pair_state));
+            sig.append("#");
+            var screens = ScreenTargets.get_default();
+            foreach (var t in network_screens()) {
+                sig.append("%s|%s|%d;".printf(t.id, t.name, screens.is_showing(t) ? 1 : 0));
+            }
             sig.append(ok ? "1" : "0");
             if (sig.str != sidebar_signature) {
                 sidebar_signature = sig.str;
@@ -336,7 +359,7 @@ namespace Singularity.Apps.Nearby {
             }
             string page = stack.visible_child_name ?? "";
             if (!ok) {
-                set_page("unavailable");
+                if (page != "screen") set_page("unavailable");
                 return;
             }
             if (page == "unavailable") show_welcome();
@@ -412,6 +435,24 @@ namespace Singularity.Apps.Nearby {
                 rows["pair:" + id] = row;
                 sidebar.box.append(row);
             }
+            var screens = network_screens();
+            if (screens.size > 0) sidebar.box.append(new SidebarSectionLabel(_("Screens")));
+            foreach (var t in screens) {
+                var row = new SidebarRow(t.icon_name, t.name);
+                if (ScreenTargets.get_default().is_showing(t)) {
+                    var box = row.get_child() as Box;
+                    if (box != null) {
+                        var hint = new Label(_("Showing"));
+                        hint.add_css_class("dim-label");
+                        hint.add_css_class("caption");
+                        box.append(hint);
+                    }
+                }
+                string id = t.id;
+                row.clicked.connect(() => show_screen(id));
+                rows["screen:" + id] = row;
+                sidebar.box.append(row);
+            }
             sidebar.box.append(new SidebarSectionLabel(_("This Computer")));
             var received = new SidebarRow("folder-download-symbolic", _("Received Files"));
             received.clicked.connect(() => show_received());
@@ -427,11 +468,20 @@ namespace Singularity.Apps.Nearby {
             highlight();
         }
 
+        private Gee.List<ScreenTarget> network_screens() {
+            var result = new Gee.ArrayList<ScreenTarget>();
+            foreach (var t in ScreenTargets.get_default().targets()) {
+                if (t.on_network) result.add(t);
+            }
+            return result;
+        }
+
         private void highlight() {
             string page = stack.visible_child_name ?? "";
             string key = "";
             if (page == "device" || page == "messages" || page == "notifications") key = "device:" + selected;
             else if (page == "received") key = "received";
+            else if (page == "screen") key = "screen:" + selected;
             else if (page == "pairing") key = selected != "" ? "pair:" + selected : "pairing";
             foreach (var e in rows.entries) e.value.set_active(e.key == key);
         }
