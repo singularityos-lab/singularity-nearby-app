@@ -1,4 +1,4 @@
-using Gtk;
+using Sit;
 using Singularity.Widgets;
 
 namespace Singularity.Apps.Nearby {
@@ -21,7 +21,7 @@ namespace Singularity.Apps.Nearby {
             return drop;
         }
 
-        public static void pick_device(Gtk.Application app, NearbyClient client, string title, owned DeviceChosen chosen) {
+        public static void pick_device(Sit.Application app, NearbyClient client, string title, owned DeviceChosen chosen) {
             string[] ids;
             var picker = device_picker(client, out ids);
             if (ids.length == 0) {
@@ -42,7 +42,7 @@ namespace Singularity.Apps.Nearby {
             dlg.present();
         }
 
-        public static void send_link(Gtk.Application app, NearbyClient client, string? device_id, string initial = "") {
+        public static void send_link(Sit.Application app, NearbyClient client, string? device_id, string initial = "") {
             string[] ids = {};
             ChoiceButton? picker = null;
             if (device_id == null || device_id == "") {

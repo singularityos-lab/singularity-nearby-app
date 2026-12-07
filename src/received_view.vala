@@ -1,4 +1,4 @@
-using Gtk;
+using Sit;
 using Singularity.Widgets;
 
 namespace Singularity.Apps.Nearby {
@@ -142,8 +142,8 @@ namespace Singularity.Apps.Nearby {
         public static void open_file(string path) {
             var file = File.new_for_path(path);
             try {
-                var recent = Gtk.RecentManager.get_default();
-                var data = Gtk.RecentData();
+                var recent = Sit.RecentManager.get_default();
+                var data = Sit.RecentData();
                 data.display_name = file.get_basename();
                 bool uncertain;
                 data.mime_type = ContentType.get_mime_type(ContentType.guess(path, null, out uncertain)) ?? "application/octet-stream";
