@@ -48,7 +48,7 @@ namespace Singularity.Apps.Nearby {
             welcome.app_icon_name = "dev.sinty.Nearby";
             welcome.title = _("Nearby");
             welcome.subtitle = _("Send files and links to your phone, read its messages and notifications here, and share the clipboard.");
-            welcome.add_action("singularity-share-send-files", _("Send Files"), _("To a paired phone or computer"), () => send_files(null));
+            welcome.add_action("singularity-share-send-files", _("Send Files"), _("To a phone or computer nearby"), () => send_files(null));
             welcome.add_action("singularity-share-link", _("Send Link"), _("Open a web page on your phone"), () => SendDialogs.send_link(app, client, null));
             welcome.add_action("phone", _("Pair a Device"), _("KDE Connect on Android and iPhone, GSConnect on computers"), () => show_pairing(null));
             stack.add_named(welcome, "welcome");
@@ -184,6 +184,10 @@ namespace Singularity.Apps.Nearby {
                 return;
             }
             pending_show = "";
+            if (!d.paired && !d.pairable) {
+                choose_and_send(id);
+                return;
+            }
             if (!d.paired) {
                 show_pairing(id);
                 return;
@@ -317,6 +321,11 @@ namespace Singularity.Apps.Nearby {
                     add_toast(t);
                 }
             });
+            var target = client.find(device_id);
+            if (target != null && !target.paired) {
+                add_toast(new Toast(_("Sending to %s").printf(target.name)));
+                return;
+            }
             if (stack.visible_child_name != "device" || selected != device_id) show_device(device_id);
         }
 
@@ -431,7 +440,16 @@ namespace Singularity.Apps.Nearby {
             foreach (var d in others) {
                 var row = new SidebarRow(d.icon_name, d.name);
                 string id = d.id;
-                row.clicked.connect(() => show_pairing(id));
+                if (!d.pairable) {
+                    var box = row.get_child() as Box;
+                    if (box != null) {
+                        var hint = new Label(d.protocol_name);
+                        hint.add_css_class("dim-label");
+                        hint.add_css_class("caption");
+                        box.append(hint);
+                    }
+                }
+                row.clicked.connect(() => show_device(id));
                 rows["pair:" + id] = row;
                 sidebar.box.append(row);
             }

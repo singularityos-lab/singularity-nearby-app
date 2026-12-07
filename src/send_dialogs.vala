@@ -10,8 +10,7 @@ namespace Singularity.Apps.Nearby {
         private static ChoiceButton? device_picker(NearbyClient client, out string[] ids) {
             string[] names = {};
             string[] found = {};
-            foreach (var d in client.usable_devices()) {
-                if (!d.has_plugin("share")) continue;
+            foreach (var d in client.receivers()) {
                 names += d.name;
                 found += d.id;
             }
