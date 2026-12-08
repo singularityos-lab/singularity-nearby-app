@@ -26,7 +26,7 @@ namespace Singularity.Apps.Nearby {
             var picker = device_picker(client, out ids);
             if (ids.length == 0) {
                 var dlg = new ConfirmDialog.message(app, _("No Device Connected"), "dev.sinty.Nearby",
-                    _("Pair a phone or a computer and keep it on the same network to send it files and links."));
+                    _("No paired devices on this network."));
                 dlg.present();
                 return;
             }

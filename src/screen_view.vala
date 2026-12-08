@@ -65,7 +65,7 @@ namespace Singularity.Apps.Nearby {
             screens.failed.connect((reason) => {
                 connecting = false;
                 update();
-                problem.label = _("Could not show the screen: %s").printf(reason);
+                problem.label = _("Can't show the screen: %s").printf(reason);
                 problem.visible = true;
             });
         }

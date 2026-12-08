@@ -47,7 +47,7 @@ namespace Singularity.Apps.Nearby {
             welcome = new WelcomePage();
             welcome.app_icon_name = "dev.sinty.Nearby";
             welcome.title = _("Nearby");
-            welcome.subtitle = _("Send files and links to your phone, read its messages and notifications here, and share the clipboard.");
+            welcome.subtitle = _("Files, links, messages, notifications and clipboard with your phone.");
             welcome.add_action("singularity-share-send-files", _("Send Files"), _("To a phone or computer nearby"), () => send_files(null));
             welcome.add_action("singularity-share-link", _("Send Link"), _("Open a web page on your phone"), () => SendDialogs.send_link(app, client, null));
             welcome.add_action("phone", _("Pair a Device"), _("KDE Connect on Android and iPhone, GSConnect on computers"), () => show_pairing(null));
@@ -56,7 +56,7 @@ namespace Singularity.Apps.Nearby {
             unavailable = new StatusPage();
             unavailable.icon_name = "dev.sinty.Nearby";
             unavailable.title = _("Nearby Is Not Available");
-            unavailable.description = _("The Nearby service is not installed or is turned off on this system.");
+            unavailable.description = _("The Nearby service is not installed or turned off.");
             stack.add_named(unavailable, "unavailable");
 
             device_view = new DeviceView(client, transfers);
@@ -333,7 +333,7 @@ namespace Singularity.Apps.Nearby {
             var d = client.find(id);
             if (d == null) return;
             var dlg = new ConfirmDialog(app, _("Unpair %s?").printf(d.name), Format.device_icon(d.device_type),
-                _("It will no longer share files, the clipboard or notifications with this computer until you pair again."),
+                _("Stops sharing files, clipboard and notifications until paired again."),
                 _("Unpair"), ConfirmDialog.ActionStyle.DESTRUCTIVE);
             dlg.response.connect((r) => {
                 if (r != ConfirmDialog.Response.PRIMARY) return;

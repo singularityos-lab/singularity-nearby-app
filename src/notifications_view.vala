@@ -20,7 +20,7 @@ namespace Singularity.Apps.Nearby {
             empty = new StatusPage();
             empty.icon_name = "preferences-system-notifications";
             empty.title = _("No Notifications");
-            empty.description = _("Notifications from the phone show up here and in the notification center.");
+            empty.description = _("No phone notifications.");
             stack.add_named(empty, "empty");
             cards = new Box(Orientation.VERTICAL, 10);
             cards.add_css_class("nearby-page");

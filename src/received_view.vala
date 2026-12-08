@@ -25,7 +25,7 @@ namespace Singularity.Apps.Nearby {
             var empty = new StatusPage();
             empty.icon_name = "folder-download";
             empty.title = _("No Received Files");
-            empty.description = _("Files your devices send to this computer are listed here.");
+            empty.description = "";
             var open_folder = new Button.with_label(_("Open Received Files Folder"));
             open_folder.add_css_class("pill");
             open_folder.halign = Align.CENTER;
