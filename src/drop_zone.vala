@@ -37,7 +37,7 @@ namespace Singularity.Apps.Nearby {
             var click = new GestureClick();
             click.released.connect(() => browse());
             inner.add_controller(click);
-            inner.cursor = new Gdk.Cursor.from_name("pointer", null);
+            inner.cursor = new Sit.Cursor.from_name("pointer", null);
             attach(inner, (files) => files_dropped(files), bin);
         }
 
@@ -46,11 +46,11 @@ namespace Singularity.Apps.Nearby {
         }
 
         public static void attach(Widget target, owned FilesDropped callback, Singularity.Animation.MotionBin? bounce = null) {
-            var drop = new DropTarget(typeof(Gdk.FileList), Gdk.DragAction.COPY);
+            var drop = new DropTarget(typeof(Sit.FileList), Sit.DragAction.COPY);
             drop.enter.connect(() => {
                 target.add_css_class("nearby-drop-hover");
                 if (bounce != null) Singularity.Motion.spring_to(bounce, "scale", 1.02, Singularity.Motion.Spring.SNAPPY);
-                return Gdk.DragAction.COPY;
+                return Sit.DragAction.COPY;
             });
             drop.leave.connect(() => {
                 target.remove_css_class("nearby-drop-hover");
@@ -59,7 +59,7 @@ namespace Singularity.Apps.Nearby {
             drop.drop.connect((value, x, y) => {
                 target.remove_css_class("nearby-drop-hover");
                 if (bounce != null) Singularity.Motion.spring_to(bounce, "scale", 1.0, Singularity.Motion.Spring.SNAPPY);
-                var list = (Gdk.FileList) value.get_boxed();
+                var list = (Sit.FileList) value.get_boxed();
                 File[] files = {};
                 foreach (var f in list.get_files()) files += f;
                 if (files.length == 0) return false;
