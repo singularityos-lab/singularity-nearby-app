@@ -79,7 +79,7 @@ test "the transfers follow the service" {
     expect(finished.Detail == "/home/u/Downloads/photo.jpg")
     store.ApplyList(col.NewVec<sinty.Variant>())
     expect(store.Items().Len() == 0)
-    expect(changes.With(fn(count i32) i32 { count }) >= 3)
+    expect(cells.Read(changes, fn(count i32) i32 { count }) >= 3)
 }
 
 fn stateOf(store TransferStore) String {
