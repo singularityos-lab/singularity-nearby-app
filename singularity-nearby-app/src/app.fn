@@ -410,6 +410,7 @@ fn readOptions(args [String]) Option<i32> {
         None: {}
     }
     var given = texts.NewList()
+    given.Append("singularity-nearby-app")
     var at usize = 0
     while at < len(args) {
         given.Append(text.Copy(args[at]))
