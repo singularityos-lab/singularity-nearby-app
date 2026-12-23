@@ -59,7 +59,7 @@ struct NotificationsView {
             const bin = sinty.NewMotionBin(notificationCard(id, entry))
             cards.Append(bin.Widget)
             if !seen.Contains(key) { fresh.Push(bin.Widget.AsWidget()) }
-            now.Append(key)
+            now.Append($key)
         })
         self.state.Edit(fn(&state notificationsState) void capture(now) { state.seen = now.Copy() })
         if fresh.Len() > 0 { discard sinty.Cascade(fresh, .FadeSlide, sinty.StaggerStep(), sinty.StaggerCap()) }

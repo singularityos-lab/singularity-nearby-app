@@ -1,6 +1,7 @@
 package main
 
 import sinty
+import sinty.cells
 import sinty.collections as col
 import sinty.i18n
 import sinty.services
@@ -59,10 +60,7 @@ fn nativeApplication() sit.Application { appHost().Application.Native }
 
 fn currentWindow() Option<NearbyWindow> {
     session.With(fn(state sessionState) Option<NearbyWindow> {
-        match state.window {
-            Some(window): .Some(window.Clone())
-            None: .None
-        }
+        cells.Peek<NearbyWindow, Option<NearbyWindow>>(state.window, .None, fn(window NearbyWindow) Option<NearbyWindow> { .Some(window.Clone()) })
     })
 }
 
@@ -75,10 +73,7 @@ fn withWindow(work fn(NearbyWindow) void) void {
 /// Returns the transfers of this session, following the service from the first call.
 fn TransfersDefault() TransferStore {
     const known = session.With(fn(state sessionState) Option<TransferStore> {
-        match state.transfers {
-            Some(store): .Some(store.Clone())
-            None: .None
-        }
+        cells.Peek<TransferStore, Option<TransferStore>>(state.transfers, .None, fn(store TransferStore) Option<TransferStore> { .Some(store.Clone()) })
     })
     match known {
         Some(store): { return store }
@@ -245,9 +240,9 @@ fn installMenus(host sinty.AppHost) void {
         sinty.NewMenuLine(tr("Quit"), "app.quit")
     ]))
     const menu = sit.NewMenu()
-    menu.AppendSubmenu(tr("File"), file)
-    menu.AppendSubmenu(tr("Edit"), sinty.MenuOf([sinty.NewMenuLine(tr("Settings"), "app.settings")]))
-    menu.AppendSubmenu(tr("View"), sinty.MenuOf([
+    menu.AppendSubmenu(.Some(tr("File")), file)
+    menu.AppendSubmenu(.Some(tr("Edit")), sinty.MenuOf([sinty.NewMenuLine(tr("Settings"), "app.settings")]))
+    menu.AppendSubmenu(.Some(tr("View")), sinty.MenuOf([
         sinty.NewMenuLine(tr("Received Files"), "win.received"),
         sinty.NewMenuLine(tr("Toggle Sidebar"), "win.toggle-sidebar")
     ]))

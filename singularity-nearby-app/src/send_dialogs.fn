@@ -1,7 +1,6 @@
 package main
 
 import sinty
-import sinty.i18n
 import sinty.services
 import sit
 import std.text
@@ -36,7 +35,7 @@ fn newQuestion(title String, description String, primary String) sinty.ConfirmDi
 }
 
 fn sayNoDevice() void {
-    const dialog = newQuestion(tr("No Device Connected"), tr("No paired devices on this network."), i18n.Tr("OK"))
+    const dialog = newQuestion(tr("No Device Connected"), tr("No paired devices on this network."), tr("OK"))
     dialog.SetHasCancel(false)
     dialog.Present()
 }

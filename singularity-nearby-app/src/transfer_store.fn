@@ -159,7 +159,7 @@ struct TransferStore {
             const known = store.Find(id) else { newTransferItem(id) }
             var item = known
             item.updateFrom(entry)
-            fresh.Push(item)
+            fresh.Push($item)
         })
         self.Items().Each(fn(index i32, item TransferItem) void capture(&fresh) {
             discard index
@@ -234,11 +234,10 @@ struct TransferStore {
         const third = self.Clone()
         client.OnTransferFinished(fn(id String, ok bool, detail String) void capture($third) { third.ApplyFinished(id, ok, detail) })
         const fourth = self.Clone()
-        client.OnTransferRequested(fn(batch String, device String, name String, count i32, size i64) void capture($fourth) {
+        client.OnTransferRequested(fn(batch String, device String, name String, size i64) void capture($fourth) {
             discard batch
             discard device
             discard name
-            discard count
             discard size
             fourth.scheduleReload()
         })

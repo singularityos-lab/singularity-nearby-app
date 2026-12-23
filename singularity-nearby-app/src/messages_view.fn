@@ -144,7 +144,7 @@ struct MessagesView {
             const key = format.I64(thread)
             if !known.Contains(key) {
                 fresh.Push(row.AsWidget())
-                known.Append(key)
+                known.Append($key)
             }
         })
         self.state.Edit(fn(&state messagesState) void capture(known) { state.seen = known.Copy() })

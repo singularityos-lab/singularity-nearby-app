@@ -61,7 +61,7 @@ struct ReceivedView {
             const path = services.NearbyTextOf(entry, "path", "")
             if receivedToday(services.NearbyIntOf(entry, "time"), now) { todays.AddRow(row.Row) } else { older.AddRow(row.Row) }
             if filled && !seen.Contains(path) { fresh.Push(row.AsWidget()) }
-            if !known.Contains(path) { known.Append(path) }
+            if !known.Contains(path) { known.Append(text.Copy(path)) }
         })
         todays.Root.SetVisible(todays.RowCount() > 0)
         older.Root.SetVisible(older.RowCount() > 0)
@@ -145,14 +145,15 @@ fn OpenReceiveFolder() void {
         launchUri(gio.LocalFileUri(folder))
         return
     }
-    const downloads = gio.GetUserSpecialDir(.Download) else { gio.GetHomeDir() }
+    const downloads = gio.GetUserSpecialDir(.Download) else { gio.HomeDirectory() }
     launchUri(gio.LocalFileUri(downloads))
 }
 
 /// Opens a received file with its application, and lists it among the recent files.
 fn OpenReceivedFile(path String) void {
     const uri = gio.LocalFileUri(path)
-    const kind = gio.ContentTypeGuess(.Some(text.Copy(path)), .None, 0).Mime
+    const guessed = gio.ContentTypeGuess(.Some(text.Copy(path)), .None, 0)
+    const kind = text.Copy(guessed.Mime)
     var data = sit.NewRecentData(if kind == "" { "application/octet-stream" } else { kind }, "Nearby", "singularity-nearby-app %u")
     data.DisplayName = .Some(gio.PathBasename(path))
     match sit.RecentManagerGetDefault() {

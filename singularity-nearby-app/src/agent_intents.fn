@@ -74,9 +74,10 @@ fn ask(method String, parameters sinty.Variant, reply String) Result<sinty.Varia
             kept.Give(serviceAnswer { value = taken problem = text.Copy(problem) })
         })
     })
-    match answered.value {
+    const serviceAnswer { value as given, problem as reason } = answered
+    match given {
         Some(value): .Ok(value)
-        None: refuse<sinty.Variant>(.Failed, answered.problem)
+        None: refuse<sinty.Variant>(.Failed, reason)
     }
 }
 
@@ -110,7 +111,7 @@ fn pickDeviceFrom(all col.Vec<sinty.Variant>, wanted String) Result<sinty.Varian
     if wanted != "" {
         all.Each(fn(index i32, device sinty.Variant) void capture(wanted, &found) {
             discard index
-            if str(device, "id") == wanted { found = .Some(device.Copy()) }
+            if text.Equal(str(device, "id"), wanted) { found = .Some(device.Copy()) }
         })
         if found.IsNone() {
             const folded = gio.Utf8Casefold(wanted)
@@ -286,7 +287,7 @@ fn fileUris(paths texts.List) Result<texts.List, intentProblem> {
     while index < paths.Len() {
         var path = paths.At(index)
         index += 1
-        if text.StartsWith(path, "~/") { path = gio.BuildFilename(gio.GetHomeDir(), texts.Slice(path, 2, text.ByteLen(path))) }
+        if text.StartsWith(path, "~/") { path = gio.BuildFilename(gio.HomeDirectory(), texts.Slice(path, 2, text.ByteLen(path))) }
         const uri = if gio.UriPeekScheme(path).IsSome() {
             text.Copy(path)
         } else {
@@ -294,7 +295,7 @@ fn fileUris(paths texts.List) Result<texts.List, intentProblem> {
         }
         const place = gio.FileUriPath(uri) else { "" }
         if place == "" || !gio.FileTest(place, gio.FileTestIsRegular()) { return refuse<texts.List>(.NotFound, path + " is not a file") }
-        uris.Append(uri)
+        uris.Append($uri)
     }
     .Ok(uris)
 }
@@ -370,7 +371,7 @@ fn dismissIntent(device sinty.Variant, key String) Result<String, intentProblem>
     var there = false
     left.Each(fn(index i32, entry sinty.Variant) void capture(key, &there) {
         discard index
-        if str(entry, "id") == key || str(entry, "key") == key { there = true }
+        if text.Equal(str(entry, "id"), key) || text.Equal(str(entry, "key"), key) { there = true }
     })
     if there { return refuse<String>(.Failed, "the notification is still there") }
     done(device, "notification dismissed")

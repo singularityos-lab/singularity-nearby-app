@@ -1,5 +1,6 @@
 package main
 
+import sinty
 import sinty.i18n
 import sit.gio as gio
 import std.text
@@ -16,7 +17,10 @@ fn fill2(message String, first String, second String) String { gio.StrdupPrintf(
 
 fn fillNumber(message String, value i64) String { gio.StrdupPrintf(message, [gio.PrintfD(value)]) }
 
-fn SizeText(amount i64) String { gio.FormatSize(u64.From(amount) else { 0 }) }
+fn SizeText(amount i64) String {
+    const size = u64.From(amount) else { 0 }
+    gio.FormatSize(size)
+}
 
 fn ProgressText(done i64, total i64) String {
     if total <= 0 { return SizeText(done) }
@@ -26,7 +30,7 @@ fn ProgressText(done i64, total i64) String {
 fn ProgressFraction(done i64, total i64) f64 {
     if total <= 0 || done <= 0 { return 0.0 }
     if done >= total { return 1.0 }
-    f64.From(done) / f64.From(total)
+    sinty.FloatOf(done) / sinty.FloatOf(total)
 }
 
 /// Describes a transfer in one line.
