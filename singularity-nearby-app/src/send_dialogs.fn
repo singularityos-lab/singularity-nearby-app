@@ -94,7 +94,7 @@ fn SendLink(deviceId String) void {
     }
     dialog.SetPrimarySensitive(false)
     discard entry.OnChanged(fn() void capture(dialog, entry) { dialog.SetPrimarySensitive(texts.TrimSpace(entry.GetText()) != "") })
-    discard entry.OnActivate(fn() void capture(dialog, entry) { if texts.TrimSpace(entry.GetText()) != "" { dialog.Respond(.Primary) } })
+    discard entry.OnActivate(fn() void capture(dialog, entry) { if texts.TrimSpace(entry.GetText()) != "" { sinty.AnswerConfirmDialog(dialog.Dialog.Window, .Primary) } })
     dialog.OnResponse(fn(response sinty.ConfirmResponse) void capture($ids, picker, entry) {
         if response != .Primary { return }
         const id = match picker {
