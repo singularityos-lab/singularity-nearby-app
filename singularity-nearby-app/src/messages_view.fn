@@ -130,6 +130,7 @@ struct MessagesView {
         while true {
             const child = list.GetFirstChild() else { break }
             list.Remove(child)
+            sit.ReleaseWidget(child)
         }
         const current = self.thread()
         const seen = cells.Read<messagesState, texts.List>(self.state, fn(state messagesState) texts.List { state.seen.Copy() })
