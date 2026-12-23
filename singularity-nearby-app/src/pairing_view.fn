@@ -187,7 +187,7 @@ struct PairingView {
 
     fn syncList(self) void {
         const group = self.w.available
-        group.Clear()
+        group.EndRows()
         const listed = cells.Read<pairingState, texts.List>(self.state, fn(state pairingState) texts.List { state.listed.Copy() })
         var now = texts.NewList()
         var fresh = col.NewVec<sit.WidgetRef>()

@@ -47,8 +47,8 @@ struct ReceivedView {
         if !self.w.root.IsAlive() { return }
         const todays = self.w.today
         const older = self.w.earlier
-        todays.Clear()
-        older.Clear()
+        todays.EndRows()
+        older.EndRows()
         self.w.stack.SetVisibleChildName(if list.Len() == 0 { "empty" } else { "list" })
         const now = realSeconds()
         const seen = cells.Read<receivedState, texts.List>(self.state, fn(state receivedState) texts.List { state.seen.Copy() })

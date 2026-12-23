@@ -295,7 +295,7 @@ struct DeviceView {
             })
             return
         }
-        self.w.transfers.Clear()
+        self.w.transfers.EndRows()
         self.w.transfers.Root.SetVisible(list.Len() > 0)
         list.Each(fn(index i32, item TransferItem) void capture(panel) {
             if index >= 6 { return }
@@ -355,7 +355,7 @@ struct DeviceView {
         })
         if same { return }
         const group = self.w.media
-        group.Clear()
+        group.EndRows()
         players.Each(fn(index i32, player sinty.Variant) void capture(group, id) {
             discard index
             const title = services.NearbyTextOf(player, "title", "")
