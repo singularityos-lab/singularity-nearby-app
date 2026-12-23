@@ -1,0 +1,105 @@
+package main
+
+import sinty.i18n
+import sit.gio as gio
+import std.text
+import texts
+
+/// Translates a message of the application.
+fn tr(message String) String { i18n.TrIn("singularity-nearby-app", message) }
+
+/// Fills the only text of a translated message.
+fn fill(message String, value String) String { gio.StrdupPrintf(message, [gio.PrintfS(value)]) }
+
+/// Fills the two texts of a translated message.
+fn fill2(message String, first String, second String) String { gio.StrdupPrintf(message, [gio.PrintfS(first), gio.PrintfS(second)]) }
+
+fn fillNumber(message String, value i64) String { gio.StrdupPrintf(message, [gio.PrintfD(value)]) }
+
+fn SizeText(amount i64) String { gio.FormatSize(u64.From(amount) else { 0 }) }
+
+fn ProgressText(done i64, total i64) String {
+    if total <= 0 { return SizeText(done) }
+    fill2(tr("%s of %s"), SizeText(done), SizeText(total))
+}
+
+fn ProgressFraction(done i64, total i64) f64 {
+    if total <= 0 || done <= 0 { return 0.0 }
+    if done >= total { return 1.0 }
+    f64.From(done) / f64.From(total)
+}
+
+/// Describes a transfer in one line.
+fn TransferStatus(state String, incoming bool, done i64, total i64, detail String) String {
+    if state == "waiting" { return tr("Waiting for your answer") }
+    if state == "done" {
+        const amount = SizeText(if total > 0 { total } else { done })
+        return fill(if incoming { tr("Received, %s") } else { tr("Sent, %s") }, amount)
+    }
+    if state == "failed" { return if detail != "" { text.Copy(detail) } else { tr("Failed") } }
+    fill(if incoming { tr("Receiving, %s") } else { tr("Sending, %s") }, ProgressText(done, total))
+}
+
+fn sameDay(first gio.DateTime, second gio.DateTime) bool {
+    first.GetYear() == second.GetYear() && first.GetDayOfYear() == second.GetDayOfYear()
+}
+
+/// Tells how long ago a moment was; both are seconds since 1970.
+fn WhenText(moment i64, now i64) String {
+    if moment <= 0 { return "" }
+    const passed = now - moment
+    if passed < 60 { return tr("Just now") }
+    if passed < 3600 {
+        const minutes = i32.From(passed / 60) else { 0 }
+        return fillNumber(i18n.TrNIn("singularity-nearby-app", "%d minute ago", "%d minutes ago", minutes), i64.From(minutes))
+    }
+    const then = gio.NewDateTimeFromUnixLocal(moment) else { return "" }
+    const today = gio.NewDateTimeFromUnixLocal(now) else { return "" }
+    if sameDay(then, today) { return formatted(then, "%H:%M") }
+    if passed < 604800 { return formatted(then, "%a %H:%M") }
+    texts.TrimSpace(formatted(then, "%e %b %Y"))
+}
+
+fn formatted(moment gio.DateTime, pattern String) String {
+    const written = moment.Format(pattern) else { return "" }
+    written
+}
+
+fn BatteryText(level i32, charging bool) String {
+    if level < 0 { return "" }
+    fillNumber(if charging { tr("%d%%, charging") } else { tr("%d%%") }, i64.From(level))
+}
+
+fn DeviceIcon(kind String) String {
+    if kind == "phone" || kind == "smartphone" || kind == "tablet" { "phone" } else { "computer" }
+}
+
+/// Writes a pairing code in capitals, in two halves.
+fn PairingCode(code String) String {
+    const plain = gio.Utf8Strup(texts.TrimSpace(code))
+    if text.ByteLen(plain) != 8 { return plain }
+    texts.Slice(plain, 0, 4) + " " + texts.Slice(plain, 4, 8)
+}
+
+fn FirstAddress(addresses String) String { texts.TrimSpace(texts.Cut(addresses, ",").Before) }
+
+fn schemeOf(link String) String {
+    const scheme = gio.UriPeekScheme(link) else { return "" }
+    scheme
+}
+
+/// Tells whether a text is a link that a device can open.
+fn IsLink(value String) bool {
+    const link = texts.TrimSpace(value)
+    if link == "" || text.Contains(link, " ") || text.Contains(link, "\n") { return false }
+    const scheme = schemeOf(link)
+    scheme == "http" || scheme == "https" || scheme == "mailto" || scheme == "tel" || scheme == "geo"
+}
+
+/// Completes the address of a page typed without its scheme.
+fn NormalizeLink(value String) String {
+    const link = texts.TrimSpace(value)
+    if schemeOf(link) == "" && text.Contains(link, ".") && !text.Contains(link, " ") { "https://" + link } else { link }
+}
+
+fn realSeconds() i64 { gio.GetRealTime() / 1000000 }

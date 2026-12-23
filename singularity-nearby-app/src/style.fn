@@ -1,0 +1,101 @@
+package main
+
+fn nearbyCss() String {
+    ".nearby-page {\n" +
+        "    margin: 24px 28px 28px 28px;\n" +
+        "}\n" +
+        "\n" +
+        ".nearby-drop {\n" +
+        "    padding: 22px 18px;\n" +
+        "    border-radius: 18px;\n" +
+        "    border: 2px dashed alpha(@window_fg_color, 0.18);\n" +
+        "    background-color: alpha(@window_fg_color, 0.03);\n" +
+        "    transition: background-color var(--motion-duration-small, 140ms) ease, border-color var(--motion-duration-small, 140ms) ease;\n" +
+        "}\n" +
+        "\n" +
+        ".nearby-drop:hover {\n" +
+        "    background-color: alpha(@accent_bg_color, 0.06);\n" +
+        "}\n" +
+        "\n" +
+        ".nearby-drop.nearby-drop-hover,\n" +
+        ".nearby-drop-hover .nearby-drop {\n" +
+        "    border-color: @accent_bg_color;\n" +
+        "    background-color: alpha(@accent_bg_color, 0.14);\n" +
+        "}\n" +
+        "\n" +
+        ".singularity-sidebar-row.nearby-drop-hover {\n" +
+        "    background-color: alpha(@accent_bg_color, 0.22);\n" +
+        "}\n" +
+        "\n" +
+        ".nearby-code-cell {\n" +
+        "    font-size: 30px;\n" +
+        "    font-weight: 800;\n" +
+        "    min-width: 36px;\n" +
+        "    padding: 10px 4px;\n" +
+        "    border-radius: 12px;\n" +
+        "    background-color: alpha(@window_fg_color, 0.07);\n" +
+        "}\n" +
+        "\n" +
+        ".nearby-check {\n" +
+        "    color: white;\n" +
+        "    background-color: @success_color;\n" +
+        "    border-radius: 99px;\n" +
+        "    padding: 6px;\n" +
+        "    box-shadow: 0 0 0 3px @window_bg_color;\n" +
+        "}\n" +
+        "\n" +
+        ".nearby-bubble {\n" +
+        "    background-color: alpha(@window_fg_color, 0.07);\n" +
+        "    border-radius: 18px;\n" +
+        "}\n" +
+        "\n" +
+        ".nearby-bubble.mine {\n" +
+        "    background-color: @accent_bg_color;\n" +
+        "    color: @accent_fg_color;\n" +
+        "}\n" +
+        "\n" +
+        ".nearby-composer {\n" +
+        "    padding: 10px 16px 14px 16px;\n" +
+        "}\n" +
+        "\n" +
+        ".nearby-conversations {\n" +
+        "    background-color: alpha(@window_fg_color, 0.02);\n" +
+        "}\n" +
+        "\n" +
+        ".nearby-avatar {\n" +
+        "    min-width: 36px;\n" +
+        "    min-height: 36px;\n" +
+        "    border-radius: 99px;\n" +
+        "    font-weight: 800;\n" +
+        "    color: white;\n" +
+        "    background-color: alpha(@accent_bg_color, 0.85);\n" +
+        "}\n" +
+        "\n" +
+        ".nearby-notification {\n" +
+        "    padding: 14px 16px;\n" +
+        "    border-radius: 16px;\n" +
+        "    background-color: alpha(@window_fg_color, 0.05);\n" +
+        "}\n" +
+        "\n" +
+        ".nearby-badge {\n" +
+        "    font-size: 11px;\n" +
+        "    font-weight: 800;\n" +
+        "    min-width: 18px;\n" +
+        "    padding: 0 5px;\n" +
+        "    border-radius: 99px;\n" +
+        "    color: @accent_fg_color;\n" +
+        "    background-color: @accent_bg_color;\n" +
+        "}\n" +
+        "\n" +
+        ".nearby-away {\n" +
+        "    opacity: 0.6;\n" +
+        "}\n" +
+        "\n" +
+        ".nearby-play {\n" +
+        "    min-width: 40px;\n" +
+        "    min-height: 40px;\n" +
+        "    padding: 0;\n" +
+        "    border-radius: 99px;\n" +
+        "    background-color: alpha(@window_fg_color, 0.08);\n" +
+        "}\n"
+}

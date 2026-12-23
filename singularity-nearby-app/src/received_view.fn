@@ -1,0 +1,225 @@
+package main
+
+import sinty
+import sinty.cells
+import sinty.collections as col
+import sinty.services
+import sit
+import sit.gio as gio
+import std.text
+import texts
+
+struct receivedState {
+    seen texts.List
+    filled bool
+    running bool
+    count i32
+}
+
+struct receivedWidgets {
+    root sit.Box
+    stack sit.Stack
+    today sinty.PreferencesGroup
+    earlier sinty.PreferencesGroup
+}
+
+/// The page with the files received from other devices.
+struct ReceivedView {
+    w receivedWidgets
+    state cells.Cell<receivedState>
+
+    fn Clone(self) ReceivedView { ReceivedView { w = self.w state = self.state.Clone() } }
+
+    /// Counts the files in the list.
+    fn Count(self) i32 { cells.Read<receivedState, i32>(self.state, fn(state receivedState) i32 { state.count }) }
+
+    fn ClearHistory(self) void { simply("ClearReceivedFiles", sinty.VariantTuple0()) }
+
+    fn Fill(self) void {
+        if !self.w.root.IsAlive() { return }
+        const panel = self.Clone()
+        services.NearbyClientDefault().List("GetReceivedFiles", sinty.VariantTuple0(), fn(list col.Vec<sinty.Variant>) void capture($panel) {
+            panel.show(list)
+        })
+    }
+
+    fn show(self, list col.Vec<sinty.Variant>) void {
+        if !self.w.root.IsAlive() { return }
+        const todays = self.w.today
+        const older = self.w.earlier
+        todays.Clear()
+        older.Clear()
+        self.w.stack.SetVisibleChildName(if list.Len() == 0 { "empty" } else { "list" })
+        const now = realSeconds()
+        const seen = cells.Read<receivedState, texts.List>(self.state, fn(state receivedState) texts.List { state.seen.Copy() })
+        const filled = cells.Read<receivedState, bool>(self.state, fn(state receivedState) bool { state.filled })
+        var fresh = col.NewVec<sit.WidgetRef>()
+        var known = seen.Copy()
+        list.Each(fn(index i32, entry sinty.Variant) void capture(todays, older, now, seen, filled, &fresh, &known) {
+            discard index
+            const row = receivedRow(entry, now)
+            const path = services.NearbyTextOf(entry, "path", "")
+            if receivedToday(services.NearbyIntOf(entry, "time"), now) { todays.AddRow(row.Row) } else { older.AddRow(row.Row) }
+            if filled && !seen.Contains(path) { fresh.Push(row.AsWidget()) }
+            if !known.Contains(path) { known.Append(path) }
+        })
+        todays.Root.SetVisible(todays.RowCount() > 0)
+        older.Root.SetVisible(older.RowCount() > 0)
+        const count = list.Len()
+        self.state.Edit(fn(&state receivedState) void capture(known, count) {
+            state.seen = known.Copy()
+            state.filled = true
+            state.count = count
+        })
+        if fresh.Len() > 0 { discard sinty.Cascade(fresh, .Fade, sinty.StaggerStep(), sinty.StaggerCap()) }
+        withWindow(fn(window NearbyWindow) void { window.updateBubbles() })
+    }
+}
+
+fn receivedToday(moment i64, now i64) bool {
+    const then = gio.NewDateTimeFromUnixLocal(moment) else { return false }
+    const today = gio.NewDateTimeFromUnixLocal(now) else { return false }
+    sameDay(then, today)
+}
+
+fn receivedDetail(entry sinty.Variant, now i64) String {
+    if !services.NearbyFlagOf(entry, "exists") { return tr("Moved or deleted") }
+    const sender = services.NearbyTextOf(entry, "device-name", "")
+    const moment = WhenText(services.NearbyIntOf(entry, "time"), now)
+    const size = SizeText(services.NearbyIntOf(entry, "size"))
+    if sender == "" { return fill2(tr("%s, %s"), moment, size) }
+    gio.StrdupPrintf(tr("From %s, %s, %s"), [gio.PrintfS(sender), gio.PrintfS(moment), gio.PrintfS(size)])
+}
+
+fn receivedRow(entry sinty.Variant, now i64) sinty.ActionRow {
+    const path = services.NearbyTextOf(entry, "path", "")
+    const name = services.NearbyTextOf(entry, "name", "")
+    const row = sinty.NewActionRow(name, receivedDetail(entry, now))
+    const picture = sit.NewImageFromGicon(gio.ContentTypeGetIcon(gio.ContentTypeGuess(.Some(text.Copy(name)), .None, 0).Mime))
+    picture.SetPixelSize(32)
+    row.AddPrefix(picture)
+    if !services.NearbyFlagOf(entry, "exists") {
+        row.Row.AddCssClass("dim-label")
+        const forget = flatIcon("user-trash-symbolic", tr("Remove from List"))
+        const gone = text.Copy(path)
+        discard forget.OnClicked(fn() void capture($gone) { simply("ForgetReceivedFile", oneText(gone)) })
+        row.AddSuffix(forget)
+        return row
+    }
+    const show = flatIcon("folder-open-symbolic", tr("Show in Files"))
+    const shown = text.Copy(path)
+    discard show.OnClicked(fn() void capture($shown) { ShowInFiles(shown) })
+    row.AddSuffix(show)
+    const open = sit.NewButtonWithLabel(tr("Open"))
+    open.SetValign(.Center)
+    const opened = text.Copy(path)
+    discard open.OnClicked(fn() void capture($opened) { OpenReceivedFile(opened) })
+    row.AddSuffix(open)
+    row.Row.SetActivatable(true)
+    row.OnActivated(fn() void capture($path) { OpenReceivedFile(path) })
+    row
+}
+
+fn flatIcon(icon String, label String) sit.Button {
+    const button = sit.NewButtonFromIconName(icon)
+    button.AddCssClass("flat")
+    button.SetValign(.Center)
+    button.SetTooltipText(label)
+    sit.UpdateAccessibleText(button, .Label, label)
+    button
+}
+
+fn warn(message String) void { sit.Warning("", "nearby: " + message) }
+
+fn launchUri(uri String) void {
+    match gio.AppInfoLaunchDefaultForUri(uri, gio.NewAppLaunchContext()) {
+        Ok: {}
+        Err(problem): warn(problem.Message)
+    }
+}
+
+/// Opens the folder received files go to.
+fn OpenReceiveFolder() void {
+    const folder = services.NearbyClientDefault().ReceiveFolder()
+    if folder != "" {
+        launchUri(gio.LocalFileUri(folder))
+        return
+    }
+    const downloads = gio.GetUserSpecialDir(.Download) else { gio.GetHomeDir() }
+    launchUri(gio.LocalFileUri(downloads))
+}
+
+/// Opens a received file with its application, and lists it among the recent files.
+fn OpenReceivedFile(path String) void {
+    const uri = gio.LocalFileUri(path)
+    const kind = gio.ContentTypeGuess(.Some(text.Copy(path)), .None, 0).Mime
+    var data = sit.NewRecentData(if kind == "" { "application/octet-stream" } else { kind }, "Nearby", "singularity-nearby-app %u")
+    data.DisplayName = .Some(gio.PathBasename(path))
+    match sit.RecentManagerGetDefault() {
+        Some(recent): { discard recent.AddFull(uri, data) }
+        None: {}
+    }
+    match gio.AppInfoLaunchDefaultForUri(uri, gio.NewAppLaunchContext()) {
+        Ok: {}
+        Err(problem): warn("cannot open " + path + ": " + problem.Message)
+    }
+}
+
+/// Selects a file in the file manager, or opens its folder.
+fn ShowInFiles(path String) void {
+    const bus = sinty.SessionBus() else { return }
+    var items = texts.NewList()
+    items.Append(gio.LocalFileUri(path))
+    const folder = gio.PathDirname(path)
+    bus.Call("org.freedesktop.FileManager1", "/org/freedesktop/FileManager1", "org.freedesktop.FileManager1", "ShowItems",
+        sinty.VariantTuple2(sinty.VariantStrings(items), sinty.VariantText("")), 5000,
+        fn(reply Option<sinty.Variant>, problem String) void capture($folder) {
+            discard problem
+            if reply.IsNone() { launchUri(gio.LocalFileUri(folder)) }
+        })
+}
+
+/// Makes the page with the received files.
+fn NewReceivedView() ReceivedView {
+    const root = sit.NewBox(.Vertical, 0)
+    const stack = sit.NewStack()
+    stack.SetVexpand(true)
+    stack.SetTransitionType(.Crossfade)
+    const empty = sinty.NewStatusPage("folder-download", tr("No Received Files"), "")
+    const openFolder = sit.NewButtonWithLabel(tr("Open Received Files Folder"))
+    openFolder.AddCssClass("pill")
+    openFolder.SetHalign(.Center)
+    discard openFolder.OnClicked(fn() void { OpenReceiveFolder() })
+    empty.SetChild(.Some(openFolder.AsWidget()))
+    discard stack.AddNamed(empty.Root, "empty")
+    const page = sit.NewBox(.Vertical, 18)
+    page.AddCssClass("nearby-page")
+    sinty.ApplyTitlebarInset(page)
+    const today = sinty.NewPreferencesGroup(tr("Today"))
+    page.Append(today.Root)
+    const earlier = sinty.NewPreferencesGroup(tr("Earlier"))
+    page.Append(earlier.Root)
+    const scroll = scrolledPage(page, 680)
+    scroll.SetVexpand(false)
+    discard stack.AddNamed(scroll, "list")
+    root.Append(stack)
+    const client = services.NearbyClientDefault()
+    const panel = ReceivedView {
+        w = receivedWidgets { root = root stack = stack today = today earlier = earlier }
+        state = cells.NewCell<receivedState>(receivedState { seen = texts.NewList() filled = false running = client.Running() count = 0 })
+    }
+    const files = panel.Clone()
+    client.OnReceivedFilesChanged(fn() void capture($files) { files.Fill() })
+    const followed = panel.Clone()
+    client.OnChanged(fn() void capture($followed) {
+        const running = services.NearbyClientDefault().Running()
+        const before = cells.Change<receivedState, bool>(followed.state, fn(&state receivedState) bool capture(running) {
+            const was = state.running
+            state.running = running
+            was
+        })
+        if before != running { followed.Fill() }
+    })
+    panel.Fill()
+    panel
+}

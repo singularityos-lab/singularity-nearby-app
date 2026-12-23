@@ -1,0 +1,111 @@
+package main
+
+import sinty
+import sinty.i18n
+import sinty.services
+import sit
+import std.text
+import texts
+
+struct receiverChoice {
+    ids texts.List
+    picker Option<sinty.ChoiceButton>
+}
+
+fn receivers() receiverChoice {
+    var ids = texts.NewList()
+    var names = texts.NewList()
+    services.NearbyClientDefault().Receivers().Each(fn(index i32, device services.NearbyDevice) void capture(&ids, &names) {
+        discard index
+        ids.Append(text.Copy(device.Id))
+        names.Append(text.Copy(device.Name))
+    })
+    if ids.Len() < 2 { return receiverChoice { ids = ids picker = .None } }
+    const picker = sinty.NewChoiceButtonFromStrings(names)
+    picker.Button.SetHexpand(true)
+    receiverChoice { ids = ids picker = .Some(picker) }
+}
+
+fn chosenId(ids texts.List, picker sinty.ChoiceButton) String {
+    const index = i32.From(picker.Selected()) else { return "" }
+    if index < ids.Len() { ids.At(index) } else { "" }
+}
+
+fn newQuestion(title String, description String, primary String) sinty.ConfirmDialog {
+    sinty.NewApplicationConfirmDialog(nativeApplication(), title, "dev.sinty.Nearby", description, primary, .Suggested)
+}
+
+fn sayNoDevice() void {
+    const dialog = newQuestion(tr("No Device Connected"), tr("No paired devices on this network."), i18n.Tr("OK"))
+    dialog.SetHasCancel(false)
+    dialog.Present()
+}
+
+/// Asks which device to send to; with only one there is nothing to ask.
+fn PickDevice(title String, $chosen fn(String) void) void {
+    const choice = receivers()
+    if choice.ids.Len() == 0 {
+        sayNoDevice()
+        return
+    }
+    const picker = choice.picker else {
+        chosen(choice.ids.At(0))
+        return
+    }
+    const dialog = newQuestion(title, tr("Choose the device to send to."), tr("Continue"))
+    dialog.CustomArea().Append(picker.Button)
+    const ids = choice.ids.Copy()
+    dialog.OnResponse(fn(response sinty.ConfirmResponse) void capture($ids, picker, $chosen) {
+        if response == .Primary { chosen(chosenId(ids, picker)) }
+    })
+    dialog.Present()
+}
+
+/// Asks for a link, or some text, and sends it to a device; without one the device is asked too.
+fn SendLink(deviceId String) void {
+    var ids = texts.NewList()
+    var picker Option<sinty.ChoiceButton> = .None
+    if deviceId == "" {
+        const choice = receivers()
+        if choice.ids.Len() == 0 {
+            sayNoDevice()
+            return
+        }
+        ids = choice.ids.Copy()
+        picker = choice.picker
+    } else {
+        ids.Append(text.Copy(deviceId))
+    }
+    var description = tr("The link opens on the device you choose.")
+    if picker.IsNone() {
+        match services.NearbyClientDefault().Find(ids.At(0)) {
+            Some(target): { description = fill(tr("The link opens on %s."), target.Name) }
+            None: {}
+        }
+    }
+    const dialog = newQuestion(tr("Send a Link"), description, tr("Send"))
+    const entry = sit.NewEntry()
+    entry.SetPlaceholderText("https://")
+    entry.SetInputPurpose(.Url)
+    entry.SetHexpand(true)
+    dialog.CustomArea().Append(entry)
+    match picker {
+        Some(shown): dialog.CustomArea().Append(shown.Button)
+        None: {}
+    }
+    dialog.SetPrimarySensitive(false)
+    discard entry.OnChanged(fn() void capture(dialog, entry) { dialog.SetPrimarySensitive(texts.TrimSpace(entry.GetText()) != "") })
+    discard entry.OnActivate(fn() void capture(dialog, entry) { if texts.TrimSpace(entry.GetText()) != "" { dialog.Respond(.Primary) } })
+    dialog.OnResponse(fn(response sinty.ConfirmResponse) void capture($ids, picker, entry) {
+        if response != .Primary { return }
+        const id = match picker {
+            Some(shown): chosenId(ids, shown)
+            None: ids.At(0)
+        }
+        const written = texts.TrimSpace(entry.GetText())
+        if id == "" || written == "" { return }
+        const link = NormalizeLink(written)
+        if IsLink(link) { simply("ShareUrl", textPair(id, link)) } else { simply("ShareText", textPair(id, written)) }
+    })
+    dialog.Present()
+}

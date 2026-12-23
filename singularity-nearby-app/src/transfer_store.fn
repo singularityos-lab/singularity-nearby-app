@@ -1,0 +1,282 @@
+package main
+
+import sinty
+import sinty.cells
+import sinty.collections as col
+import sinty.services
+import sit
+import std.text
+
+/// One file that is sent or received.
+struct TransferItem implements col.Cloner<TransferItem> {
+    Id String
+    DeviceId String
+    Batch String
+    Name String
+    Incoming bool
+    Done i64
+    Total i64
+    State String
+    Detail String
+
+    fn Active(self) bool { self.State == "running" || self.State == "waiting" }
+
+    fn Status(self) String { TransferStatus(self.State, self.Incoming, self.Done, self.Total, self.Detail) }
+
+    fn updateFrom(&self, entry sinty.Variant) void {
+        self.DeviceId = services.NearbyTextOf(entry, "device-id", self.DeviceId)
+        self.Batch = services.NearbyTextOf(entry, "batch", self.Batch)
+        self.Name = services.NearbyTextOf(entry, "name", self.Name)
+        self.Incoming = services.NearbyFlagOf(entry, "incoming")
+        self.Done = services.NearbyIntOf(entry, "done")
+        self.Total = services.NearbyIntOf(entry, "total")
+        self.State = services.NearbyTextOf(entry, "state", self.State)
+        self.Detail = services.NearbyTextOf(entry, "detail", "")
+    }
+
+    fn Clone(self) TransferItem {
+        TransferItem {
+            Id = text.Copy(self.Id) DeviceId = text.Copy(self.DeviceId) Batch = text.Copy(self.Batch) Name = text.Copy(self.Name)
+            Incoming = self.Incoming Done = self.Done Total = self.Total State = text.Copy(self.State) Detail = text.Copy(self.Detail)
+        }
+    }
+}
+
+fn newTransferItem(id String) TransferItem {
+    TransferItem {
+        Id = text.Copy(id) DeviceId = "" Batch = "" Name = "" Incoming = false Done = 0 Total = 0 State = "running" Detail = ""
+    }
+}
+
+struct storeState {
+    items col.Vec<TransferItem>
+    reloading u32
+    running bool
+    changed sinty.Handlers
+    progress sinty.HandlersOf<String>
+}
+
+/// The transfers of this session, as the service tells them.
+struct TransferStore {
+    state cells.Cell<storeState>
+
+    fn Clone(self) TransferStore { TransferStore { state = self.state.Clone() } }
+
+    fn OnChanged(self, $handler fn() void) void {
+        var pending Option<fn() void> = .Some(handler)
+        self.state.Edit(fn(&state storeState) void capture(&pending) {
+            const run = replace pending with .None else { return }
+            discard state.changed.Add($run)
+        })
+    }
+
+    /// Calls a handler with the id of a transfer that moved on.
+    fn OnProgress(self, $handler fn(String) void) void {
+        var pending Option<fn(String) void> = .Some(handler)
+        self.state.Edit(fn(&state storeState) void capture(&pending) {
+            const run = replace pending with .None else { return }
+            discard state.progress.Add($run)
+        })
+    }
+
+    fn emitChanged(self) void {
+        var batch = cells.Change<storeState, sinty.HandlerBatch>(self.state, fn(&state storeState) sinty.HandlerBatch { state.changed.Take() })
+        batch.Call()
+    }
+
+    /// Lists every transfer, the newest first.
+    fn Items(self) col.Vec<TransferItem> {
+        var items = col.NewVec<TransferItem>()
+        self.state.With(fn(state storeState) void capture(&items) {
+            state.items.Each(fn(index i32, item TransferItem) void capture(&items) {
+                discard index
+                items.Push(item.Clone())
+            })
+        })
+        items
+    }
+
+    fn Find(self, id String) Option<TransferItem> {
+        var found Option<TransferItem> = .None
+        self.Items().Each(fn(index i32, item TransferItem) void capture(id, &found) {
+            discard index
+            if found.IsNone() && item.Id == text.Copy(id) { found = .Some(item.Clone()) }
+        })
+        found
+    }
+
+    /// Lists the transfers of a device.
+    fn ForDevice(self, deviceId String) col.Vec<TransferItem> {
+        var result = col.NewVec<TransferItem>()
+        self.Items().Each(fn(index i32, item TransferItem) void capture(deviceId, &result) {
+            discard index
+            if item.DeviceId == text.Copy(deviceId) { result.Push(item.Clone()) }
+        })
+        result
+    }
+
+    fn change(self, id String, apply fn(&TransferItem) void) bool {
+        cells.Change<storeState, bool>(self.state, fn(&state storeState) bool capture(id, apply) {
+            const index = placeOf(state.items, id)
+            if index < 0 { return false }
+            state.items.Edit(index, fn(&item TransferItem) void capture(apply) { apply(&item) })
+            true
+        })
+    }
+
+    fn ApplyProgress(self, id String, done i64, total i64) void {
+        const known = self.change(id, fn(&item TransferItem) void capture(done, total) {
+            item.Done = done
+            if total > 0 { item.Total = total }
+            if item.State == "waiting" && !item.Incoming { item.State = "running" }
+        })
+        if !known { return }
+        var batch = cells.Change<storeState, sinty.HandlerBatchOf<String>>(self.state, fn(&state storeState) sinty.HandlerBatchOf<String> {
+            state.progress.Take()
+        })
+        batch.Call(id)
+    }
+
+    fn ApplyFinished(self, id String, ok bool, detail String) void {
+        const known = self.change(id, fn(&item TransferItem) void capture(ok, detail) {
+            item.State = if ok { "done" } else { "failed" }
+            item.Detail = text.Copy(detail)
+            if ok && item.Total > 0 { item.Done = item.Total }
+        })
+        if !known { return }
+        self.emitChanged()
+        self.scheduleReload()
+    }
+
+    /// Takes the list of the service, keeping the transfers in progress it does not know yet.
+    fn ApplyList(self, list col.Vec<sinty.Variant>) void {
+        var fresh = col.NewVec<TransferItem>()
+        const store = self.Clone()
+        list.Each(fn(index i32, entry sinty.Variant) void capture(store, &fresh) {
+            discard index
+            const id = services.NearbyTextOf(entry, "id", "")
+            if id == "" { return }
+            const known = store.Find(id) else { newTransferItem(id) }
+            var item = known
+            item.updateFrom(entry)
+            fresh.Push(item)
+        })
+        self.Items().Each(fn(index i32, item TransferItem) void capture(&fresh) {
+            discard index
+            if placeOf(fresh, item.Id) < 0 && item.Active() { fresh.Push(item.Clone()) }
+        })
+        var pending Option<col.Vec<TransferItem>> = .Some(fresh)
+        self.state.Edit(fn(&state storeState) void capture(&pending) {
+            const items = replace pending with .None else { return }
+            state.items = items
+        })
+        self.emitChanged()
+    }
+
+    /// Gives a state to the waiting transfers of a batch.
+    fn MarkBatch(self, batch String, next String) void {
+        self.state.Edit(fn(&state storeState) void capture(batch, next) {
+            var index = 0
+            while index < state.items.Len() {
+                state.items.Edit(index, fn(&item TransferItem) void capture(batch, next) {
+                    if item.Batch == text.Copy(batch) && item.State == "waiting" { item.State = text.Copy(next) }
+                })
+                index += 1
+            }
+        })
+        self.emitChanged()
+    }
+
+    fn started(self, id String, device String, name String, size i64, incoming bool) void {
+        if self.Find(id).IsNone() {
+            var item = newTransferItem(id)
+            item.DeviceId = text.Copy(device)
+            item.Name = text.Copy(name)
+            item.Total = size
+            item.Incoming = incoming
+            var pending Option<TransferItem> = .Some(item)
+            self.state.Edit(fn(&state storeState) void capture(&pending) {
+                const added = replace pending with .None else { return }
+                state.items.Insert(0, $added)
+            })
+            self.emitChanged()
+        }
+        self.scheduleReload()
+    }
+
+    fn scheduleReload(self) void {
+        if cells.Read<storeState, bool>(self.state, fn(state storeState) bool { state.reloading != 0 }) { return }
+        const store = self.Clone()
+        const timer = sit.AddTimeout(sit.PriorityDefault(), 250, fn() bool capture($store) {
+            store.state.Edit(fn(&state storeState) void { state.reloading = 0 })
+            store.Reload()
+            false
+        })
+        self.state.Edit(fn(&state storeState) void capture(timer) { state.reloading = timer })
+    }
+
+    /// Asks the service for its transfers.
+    fn Reload(self) void {
+        const store = self.Clone()
+        services.NearbyClientDefault().List("GetTransfers", sinty.VariantTuple0(), fn(list col.Vec<sinty.Variant>) void capture($store) {
+            store.ApplyList(list)
+        })
+    }
+
+    fn follow(self) void {
+        const client = services.NearbyClientDefault()
+        const first = self.Clone()
+        client.OnTransferStarted(fn(id String, device String, name String, size i64, incoming bool) void capture($first) {
+            first.started(id, device, name, size, incoming)
+        })
+        const second = self.Clone()
+        client.OnTransferProgress(fn(id String, done i64, total i64) void capture($second) { second.ApplyProgress(id, done, total) })
+        const third = self.Clone()
+        client.OnTransferFinished(fn(id String, ok bool, detail String) void capture($third) { third.ApplyFinished(id, ok, detail) })
+        const fourth = self.Clone()
+        client.OnTransferRequested(fn(batch String, device String, name String, count i32, size i64) void capture($fourth) {
+            discard batch
+            discard device
+            discard name
+            discard count
+            discard size
+            fourth.scheduleReload()
+        })
+        const fifth = self.Clone()
+        client.OnChanged(fn() void capture($fifth) {
+            const running = services.NearbyClientDefault().Running()
+            const before = cells.Change<storeState, bool>(fifth.state, fn(&state storeState) bool capture(running) {
+                const was = state.running
+                state.running = running
+                was
+            })
+            if running && !before { fifth.Reload() }
+        })
+        self.Reload()
+    }
+}
+
+fn placeOf(items col.Vec<TransferItem>, id String) i32 {
+    var place = -1
+    items.Each(fn(index i32, item TransferItem) void capture(id, &place) {
+        if place < 0 && text.Equal(item.Id, id) { place = index }
+    })
+    place
+}
+
+/// Makes a store that nobody fills yet.
+fn EmptyTransferStore() TransferStore {
+    TransferStore {
+        state = cells.NewCell<storeState>(storeState {
+            items = col.NewVec<TransferItem>() reloading = 0 running = false
+            changed = sinty.NewHandlers() progress = sinty.NewHandlersOf<String>()
+        })
+    }
+}
+
+/// Makes a store that follows the service.
+fn NewTransferStore() TransferStore {
+    const store = EmptyTransferStore()
+    store.follow()
+    store
+}

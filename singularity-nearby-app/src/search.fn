@@ -1,0 +1,87 @@
+package main
+
+import sinty
+import sinty.services
+import std.text
+import texts
+
+fn matchesTerms(device services.NearbyDevice, terms texts.List) bool {
+    const words = texts.Lower(device.Name + " " + device.DeviceType + " " + tr("phone") + " nearby")
+    var index = 0
+    while index < terms.Len() {
+        if !text.Contains(words, texts.Lower(terms.At(index))) { return false }
+        index += 1
+    }
+    true
+}
+
+fn findDevices(terms texts.List, within Option<texts.List>) texts.List {
+    var ids = texts.NewList()
+    services.NearbyClientDefault().Devices().Each(fn(index i32, device services.NearbyDevice) void capture(terms, within, &ids) {
+        discard index
+        if !device.Paired { return }
+        const allowed = match within {
+            Some(previous): previous.Contains(device.Id)
+            None: true
+        }
+        if allowed && matchesTerms(device, terms) { ids.Append(text.Copy(device.Id)) }
+    })
+    ids
+}
+
+fn replyFound(call sinty.SearchCall) void {
+    const within Option<texts.List> = if call.Method == "GetSubsearchResultSet" { .Some(call.Ids.Copy()) } else { .None }
+    sinty.ReplySearchResults(call, findDevices(call.Terms, within))
+}
+
+fn describeDevices(call sinty.SearchCall) void {
+    var metas = sinty.NewSearchMetas()
+    var index = 0
+    while index < call.Ids.Len() {
+        const id = call.Ids.At(index)
+        index += 1
+        const device = services.NearbyClientDefault().Find(id) else { continue }
+        const meta = sinty.SearchMeta {
+            Id = text.Copy(id) Name = text.Copy(device.Name) Description = device.StatusText() Icon = DeviceIcon(device.DeviceType) Score = 0.0
+        }
+        var buttons = sinty.NewSearchActions()
+        if device.Usable() && device.HasPlugin("share") { buttons.Add("send", tr("Send Files"), "document-send-symbolic") }
+        if device.Usable() && device.HasPlugin("findmyphone") && device.SupportsFind {
+            buttons.Add("ring", tr("Ring"), "audio-volume-high-symbolic")
+        }
+        metas.AddWithActions(meta, &buttons)
+    }
+    sinty.ReplySearchMetas(call, &metas)
+}
+
+/// Answers the desktop search with the paired devices.
+fn answerSearch(call sinty.SearchCall) void {
+    if call.Method == "GetInitialResultSet" || call.Method == "GetSubsearchResultSet" {
+        touch()
+        const client = services.NearbyClientDefault()
+        if client.Devices().Len() == 0 && client.Available() {
+            const kept = sinty.KeepSearchCall(call)
+            client.RefreshThen(fn() void capture($kept) { replyFound(kept) })
+            return
+        }
+        replyFound(call)
+        return
+    }
+    if call.Method == "GetResultMetas" {
+        touch()
+        describeDevices(call)
+        return
+    }
+    if call.Method == "ActivateAction" && call.Action == "ring" {
+        touch()
+        const kept = sinty.KeepSearchCall(call)
+        services.NearbyClientDefault().Simple("Ring", oneText(call.Id), fn() void capture($kept) { sinty.ReplySearchDone(kept) })
+        return
+    }
+    sinty.ReplySearchDone(call)
+    if call.Method == "LaunchSearch" {
+        PresentDevice("", "")
+        return
+    }
+    PresentDevice(call.Id, if call.Method == "ActivateAction" { "send-files" } else { "" })
+}

@@ -1,0 +1,88 @@
+package main
+
+import sinty
+import sinty.cells
+import sinty.collections as col
+import std.text
+import texts
+
+fn plain(value String) String { texts.Replace(value, texts.FromCode(160), " ") }
+
+test "sizes and fractions" {
+    expect(SizeText(0) == "0 bytes")
+    expect(plain(ProgressText(500000, 1000000)) == "500.0 kB of 1.0 MB")
+    expect(ProgressFraction(1, 4) == 0.25)
+    expect(ProgressFraction(5, 0) == 0.0)
+    expect(ProgressFraction(9, 4) == 1.0)
+}
+
+test "the state of a transfer" {
+    expect(TransferStatus("waiting", true, 0, 10, "") == "Waiting for your answer")
+    expect(plain(TransferStatus("running", false, 500000, 1000000, "")) == "Sending, 500.0 kB of 1.0 MB")
+    expect(plain(TransferStatus("running", true, 500000, 1000000, "")) == "Receiving, 500.0 kB of 1.0 MB")
+    expect(plain(TransferStatus("done", true, 1000000, 1000000, "/tmp/x")) == "Received, 1.0 MB")
+    expect(TransferStatus("failed", false, 0, 0, "Pixel is no longer connected") == "Pixel is no longer connected")
+    expect(TransferStatus("failed", false, 0, 0, "") == "Failed")
+}
+
+test "codes, links and devices" {
+    expect(PairingCode("a1b2c3d4") == "A1B2 C3D4")
+    expect(PairingCode("abc") == "ABC")
+    expect(FirstAddress("Giulia, +39 333") == "Giulia")
+    expect(IsLink("https://example.org/a?b=c"))
+    expect(!IsLink("hello world"))
+    expect(!IsLink("javascript:alert(1)"))
+    expect(NormalizeLink("example.org") == "https://example.org")
+    expect(NormalizeLink("https://x.y") == "https://x.y")
+    expect(DeviceIcon("phone") == "phone")
+    expect(DeviceIcon("tablet") == "phone")
+    expect(DeviceIcon("laptop") == "computer")
+    expect(BatteryText(64, false) == "64%")
+    expect(BatteryText(64, true) == "64%, charging")
+    expect(BatteryText(-1, false) == "")
+}
+
+test "how long ago" {
+    const now i64 = 1790620000
+    expect(WhenText(now - 10, now) == "Just now")
+    expect(WhenText(now - 300, now) == "5 minutes ago")
+    expect(WhenText(0, now) == "")
+}
+
+test "the transfers follow the service" {
+    const store = EmptyTransferStore()
+    const changes = cells.NewCell<i32>(0)
+    const counted = changes.Clone()
+    store.OnChanged(fn() void capture($counted) { counted.Edit(fn(&count i32) void { count += 1 }) })
+    var entry = sinty.NewVariantBuilder("a{sv}")
+    entry.AddEntry("id", sinty.VariantText("t1"))
+    entry.AddEntry("device-id", sinty.VariantText("dev"))
+    entry.AddEntry("name", sinty.VariantText("photo.jpg"))
+    entry.AddEntry("incoming", sinty.VariantBool(true))
+    entry.AddEntry("state", sinty.VariantText("waiting"))
+    entry.AddEntry("batch", sinty.VariantText("b1"))
+    entry.AddEntry("total", sinty.VariantInt64(100))
+    var list = col.NewVec<sinty.Variant>()
+    list.Push(entry.End())
+    store.ApplyList(list)
+    expect(store.Items().Len() == 1)
+    expect(store.ForDevice("dev").Len() == 1)
+    expect(store.ForDevice("other").Len() == 0)
+    expect(stateOf(store) == "waiting")
+    store.ApplyProgress("t1", 50, 100)
+    expect(stateOf(store) == "waiting")
+    store.MarkBatch("b1", "running")
+    expect(stateOf(store) == "running")
+    store.ApplyFinished("t1", true, "/home/u/Downloads/photo.jpg")
+    const finished = store.Find("t1") else { panic("the transfer is gone") }
+    expect(finished.State == "done" && finished.Done == 100 && !finished.Active())
+    expect(finished.Detail == "/home/u/Downloads/photo.jpg")
+    store.ApplyList(col.NewVec<sinty.Variant>())
+    expect(store.Items().Len() == 0)
+    expect(changes.With(fn(count i32) i32 { count }) >= 3)
+}
+
+fn stateOf(store TransferStore) String {
+    const found = store.Find("t1") else { return "" }
+    text.Copy(found.State)
+}

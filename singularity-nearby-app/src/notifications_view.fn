@@ -1,0 +1,220 @@
+package main
+
+import sinty
+import sinty.cells
+import sinty.collections as col
+import sinty.services
+import sit
+import sit.gio as gio
+import std.text
+import texts
+
+struct notificationsState {
+    device String
+    seen texts.List
+}
+
+struct notificationsWidgets {
+    root sit.Box
+    stack sit.Stack
+    cards sit.Box
+}
+
+/// The page with the notifications of a phone.
+struct NotificationsView {
+    w notificationsWidgets
+    state cells.Cell<notificationsState>
+
+    fn Clone(self) NotificationsView { NotificationsView { w = self.w state = self.state.Clone() } }
+
+    fn device(self) String { cells.Read<notificationsState, String>(self.state, fn(state notificationsState) String { text.Copy(state.device) }) }
+
+    fn ShowDevice(self, id String) void {
+        self.state.Edit(fn(&state notificationsState) void capture(id) {
+            if state.device != text.Copy(id) { state.seen = texts.NewList() }
+            state.device = text.Copy(id)
+        })
+        self.fill()
+    }
+
+    fn fill(self) void {
+        if !self.w.root.IsAlive() { return }
+        const panel = self.Clone()
+        services.NearbyClientDefault().List("GetNotifications", sinty.VariantTuple1(sinty.VariantText(self.device())),
+            fn(list col.Vec<sinty.Variant>) void capture($panel) { panel.show(list) })
+    }
+
+    fn show(self, list col.Vec<sinty.Variant>) void {
+        if !self.w.root.IsAlive() { return }
+        clearBox(self.w.cards)
+        self.w.stack.SetVisibleChildName(if list.Len() == 0 { "empty" } else { "list" })
+        const seen = cells.Read<notificationsState, texts.List>(self.state, fn(state notificationsState) texts.List { state.seen.Copy() })
+        const id = self.device()
+        const cards = self.w.cards
+        var fresh = col.NewVec<sit.WidgetRef>()
+        var now = texts.NewList()
+        list.Each(fn(index i32, entry sinty.Variant) void capture(seen, id, cards, &fresh, &now) {
+            discard index
+            const key = services.NearbyTextOf(entry, "key", "")
+            const bin = sinty.NewMotionBin(notificationCard(id, entry))
+            cards.Append(bin.Widget)
+            if !seen.Contains(key) { fresh.Push(bin.Widget.AsWidget()) }
+            now.Append(key)
+        })
+        self.state.Edit(fn(&state notificationsState) void capture(now) { state.seen = now.Copy() })
+        if fresh.Len() > 0 { discard sinty.Cascade(fresh, .FadeSlide, sinty.StaggerStep(), sinty.StaggerCap()) }
+    }
+}
+
+/// Removes every child of a box.
+fn clearBox(box sit.Box) void {
+    while true {
+        const child = box.GetFirstChild() else { break }
+        box.Remove(child)
+    }
+}
+
+/// Asks the service for something whose answer does not matter.
+fn simply(method String, parameters sinty.Variant) void { services.NearbyClientDefault().Simple(method, parameters, fn() void {}) }
+
+fn textsOf(first String, second String, third String) sinty.Variant {
+    sinty.VariantTuple3(sinty.VariantText(first), sinty.VariantText(second), sinty.VariantText(third))
+}
+
+fn textPair(first String, second String) sinty.Variant { sinty.VariantTuple2(sinty.VariantText(first), sinty.VariantText(second)) }
+
+fn oneText(value String) sinty.Variant { sinty.VariantTuple1(sinty.VariantText(value)) }
+
+fn notificationIcon(path String) sit.Image {
+    if path == "" || !gio.FileTest(path, gio.FileTestExists()) { return sit.NewImageFromIconName("preferences-system-notifications") }
+    const icon = sit.NewImage()
+    icon.SetFromFile(path)
+    icon
+}
+
+fn notificationCard(device String, entry sinty.Variant) sit.Box {
+    const key = services.NearbyTextOf(entry, "key", "")
+    const card = sit.NewBox(.Vertical, 8)
+    card.AddCssClass("card")
+    card.AddCssClass("nearby-notification")
+    const top = sit.NewBox(.Horizontal, 10)
+    const icon = notificationIcon(services.NearbyTextOf(entry, "icon", ""))
+    icon.SetPixelSize(32)
+    icon.SetValign(.Start)
+    top.Append(icon)
+    const column = sit.NewBox(.Vertical, 2)
+    column.SetHexpand(true)
+    const app = sit.NewLabel(services.NearbyTextOf(entry, "app", ""))
+    app.SetXalign(0.0)
+    app.AddCssClass("caption")
+    app.AddCssClass("dim-label")
+    column.Append(app)
+    const title = services.NearbyTextOf(entry, "title", "")
+    if title != "" {
+        const heading = sit.NewLabel(title)
+        heading.SetXalign(0.0)
+        heading.SetWrap(true)
+        heading.AddCssClass("heading")
+        column.Append(heading)
+    }
+    const words = services.NearbyTextOf(entry, "text", "")
+    if words != "" {
+        const body = sit.NewLabel(words)
+        body.SetXalign(0.0)
+        body.SetWrap(true)
+        body.SetWrapMode(.WordChar)
+        column.Append(body)
+    }
+    top.Append(column)
+    const moment = sit.NewLabel(WhenText(services.NearbyIntOf(entry, "time") / 1000, realSeconds()))
+    moment.AddCssClass("caption")
+    moment.AddCssClass("dim-label")
+    moment.SetValign(.Start)
+    top.Append(moment)
+    card.Append(top)
+
+    const buttons = sit.NewBox(.Horizontal, 6)
+    buttons.SetHalign(.End)
+    match entry.Lookup("actions") {
+        Some(offered): { if offered.Is("as") { addNotificationActions(buttons, device, key, offered.Strings()) } }
+        None: {}
+    }
+    if services.NearbyFlagOf(entry, "clearable") {
+        const dismiss = sit.NewButtonWithLabel(tr("Dismiss"))
+        const phone = text.Copy(device)
+        const shown = text.Copy(key)
+        discard dismiss.OnClicked(fn() void capture($phone, $shown) { simply("DismissNotification", textPair(phone, shown)) })
+        buttons.Append(dismiss)
+    }
+    if services.NearbyFlagOf(entry, "can-reply") { card.Append(replyBox(device, key)) }
+    if !buttons.GetFirstChild().IsNone() { card.Append(buttons) }
+    card
+}
+
+fn addNotificationActions(buttons sit.Box, device String, key String, labels texts.List) void {
+    var index = 0
+    while index < labels.Len() {
+        const label = labels.At(index)
+        index += 1
+        const button = sit.NewButtonWithLabel(label)
+        const phone = text.Copy(device)
+        const shown = text.Copy(key)
+        const chosen = text.Copy(label)
+        discard button.OnClicked(fn() void capture($phone, $shown, $chosen) {
+            simply("ActivateNotificationAction", textsOf(phone, shown, chosen))
+        })
+        buttons.Append(button)
+    }
+}
+
+fn replyBox(device String, key String) sit.Box {
+    const box = sit.NewBox(.Horizontal, 6)
+    const entry = sit.NewEntry()
+    entry.SetHexpand(true)
+    entry.SetPlaceholderText(tr("Reply"))
+    const send = sit.NewButtonFromIconName("mail-send-symbolic")
+    send.AddCssClass("suggested-action")
+    send.SetTooltipText(tr("Send Reply"))
+    sit.UpdateAccessibleText(send, .Label, tr("Send Reply"))
+    send.SetSensitive(false)
+    discard entry.OnChanged(fn() void capture(entry, send) { send.SetSensitive(texts.TrimSpace(entry.GetText()) != "") })
+    const phone = text.Copy(device)
+    const shown = text.Copy(key)
+    const reply = sinty.NewAction(fn() void capture(entry, $phone, $shown) {
+        const message = texts.TrimSpace(entry.GetText())
+        if message == "" { return }
+        simply("ReplyNotification", textsOf(phone, shown, message))
+        entry.SetText("")
+        entry.SetPlaceholderText(tr("Reply sent"))
+    })
+    const clicked = reply.Clone()
+    discard send.OnClicked(fn() void capture($clicked) { clicked.Call() })
+    discard entry.OnActivate(fn() void capture($reply) { reply.Call() })
+    box.Append(entry)
+    box.Append(send)
+    box
+}
+
+/// Makes the page with the notifications of a phone.
+fn NewNotificationsView() NotificationsView {
+    const root = sit.NewBox(.Vertical, 0)
+    const stack = sit.NewStack()
+    stack.SetVexpand(true)
+    stack.SetTransitionType(.Crossfade)
+    const empty = sinty.NewStatusPage("preferences-system-notifications", tr("No Notifications"), tr("No phone notifications."))
+    discard stack.AddNamed(empty.Root, "empty")
+    const cards = sit.NewBox(.Vertical, 10)
+    cards.AddCssClass("nearby-page")
+    sinty.ApplyTitlebarInset(cards)
+    const scroll = scrolledPage(cards, 620)
+    scroll.SetVexpand(false)
+    discard stack.AddNamed(scroll, "list")
+    root.Append(stack)
+    const panel = NotificationsView {
+        w = notificationsWidgets { root = root stack = stack cards = cards }
+        state = cells.NewCell<notificationsState>(notificationsState { device = "" seen = texts.NewList() })
+    }
+    const changed = panel.Clone()
+    services.NearbyClientDefault().OnNotificationsChanged(fn(id String) void capture($changed) { if id == changed.device() { changed.fill() } })
+    panel
+}

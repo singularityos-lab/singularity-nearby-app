@@ -1,0 +1,375 @@
+package main
+
+import sinty
+import sinty.cells
+import sinty.collections as col
+import sinty.services
+import sit
+import sit.gio as gio
+import std.format
+import std.text
+import texts
+
+struct messagesState {
+    device String
+    thread i64
+    address String
+    seen texts.List
+}
+
+struct messagesWidgets {
+    root sit.Box
+    list sit.ListBox
+    stack sit.Stack
+    title sit.Label
+    toBox sit.Box
+    to sit.Entry
+    bubbles sit.Box
+    scroll sit.ScrolledWindow
+    composer sit.Entry
+    send sit.Button
+}
+
+/// The page with the text messages of a phone.
+struct MessagesView {
+    w messagesWidgets
+    state cells.Cell<messagesState>
+
+    fn Clone(self) MessagesView { MessagesView { w = self.w state = self.state.Clone() } }
+
+    fn device(self) String { cells.Read<messagesState, String>(self.state, fn(state messagesState) String { text.Copy(state.device) }) }
+
+    fn thread(self) i64 { cells.Read<messagesState, i64>(self.state, fn(state messagesState) i64 { state.thread }) }
+
+    fn address(self) String { cells.Read<messagesState, String>(self.state, fn(state messagesState) String { text.Copy(state.address) }) }
+
+    fn setThread(self, thread i64, address String) void {
+        self.state.Edit(fn(&state messagesState) void capture(thread, address) {
+            state.thread = thread
+            state.address = text.Copy(address)
+        })
+    }
+
+    fn ShowDevice(self, id String) void {
+        if id != self.device() {
+            self.state.Edit(fn(&state messagesState) void capture(id) {
+                state.device = text.Copy(id)
+                state.thread = -1
+                state.seen = texts.NewList()
+            })
+            self.w.stack.SetVisibleChildName("empty")
+        }
+        simply("RequestConversations", oneText(id))
+        self.fillList()
+    }
+
+    /// Starts a message to a number that is typed.
+    fn NewMessage(self) void {
+        self.setThread(-1, "")
+        self.w.list.UnselectAll()
+        self.w.title.SetLabel(tr("New Message"))
+        self.w.toBox.SetVisible(true)
+        self.w.to.SetText("")
+        clearBox(self.w.bubbles)
+        self.w.stack.SetVisibleChildName("thread")
+        discard self.w.to.GrabFocus()
+        self.updateSend()
+    }
+
+    /// Returns the open conversation, to show it again on another device.
+    fn SaveState(self) sinty.Variant {
+        const composing = self.w.stack.GetVisibleChildName() == "thread" && self.w.toBox.GetVisible()
+        sinty.VariantTuple3(sinty.VariantInt64(self.thread()), sinty.VariantText(self.address()), sinty.VariantBool(composing))
+    }
+
+    /// Puts back what SaveState kept.
+    fn RestoreState(self, state sinty.Variant) void {
+        const thread = state.At(0).Int64()
+        if state.At(2).Bool() {
+            self.NewMessage()
+            return
+        }
+        if thread >= 0 { self.openThread(thread, state.At(1).Text()) }
+    }
+
+    fn openThread(self, thread i64, address String) void {
+        self.setThread(thread, address)
+        self.w.title.SetLabel(address)
+        self.w.toBox.SetVisible(false)
+        self.w.stack.SetVisibleChildName("thread")
+        simply("RequestConversation", sinty.VariantTuple2(sinty.VariantText(self.device()), sinty.VariantInt64(thread)))
+        self.fillThread()
+        discard self.w.composer.GrabFocus()
+        self.updateSend()
+    }
+
+    fn updateSend(self) void {
+        const known = if self.w.toBox.GetVisible() { texts.TrimSpace(self.w.to.GetText()) != "" } else { self.address() != "" }
+        self.w.send.SetSensitive(known && texts.TrimSpace(self.w.composer.GetText()) != "")
+    }
+
+    fn send(self) void {
+        if !self.w.send.GetSensitive() { return }
+        const number = if self.w.toBox.GetVisible() { texts.TrimSpace(self.w.to.GetText()) } else { FirstAddress(self.address()) }
+        const body = texts.TrimSpace(self.w.composer.GetText())
+        simply("SendSms", textsOf(self.device(), number, body))
+        self.appendBubble(body, true, true)
+        self.w.composer.SetText("")
+    }
+
+    fn fillList(self) void {
+        const panel = self.Clone()
+        services.NearbyClientDefault().List("GetConversations", oneText(self.device()), fn(list col.Vec<sinty.Variant>) void capture($panel) {
+            panel.showList(list)
+        })
+    }
+
+    fn showList(self, conversations col.Vec<sinty.Variant>) void {
+        if !self.w.root.IsAlive() { return }
+        const list = self.w.list
+        while true {
+            const child = list.GetFirstChild() else { break }
+            list.Remove(child)
+        }
+        const current = self.thread()
+        const seen = cells.Read<messagesState, texts.List>(self.state, fn(state messagesState) texts.List { state.seen.Copy() })
+        var known = seen.Copy()
+        var fresh = col.NewVec<sit.WidgetRef>()
+        conversations.Each(fn(index i32, entry sinty.Variant) void capture(list, current, seen, &known, &fresh) {
+            discard index
+            const thread = services.NearbyIntOf(entry, "thread")
+            const row = conversationRow(entry)
+            list.Append(row)
+            if thread == current { list.SelectRow(row) }
+            const key = format.I64(thread)
+            if !known.Contains(key) {
+                fresh.Push(row.AsWidget())
+                known.Append(key)
+            }
+        })
+        self.state.Edit(fn(&state messagesState) void capture(known) { state.seen = known.Copy() })
+        if conversations.Len() == 0 { list.Append(loadingRow()) }
+        if fresh.Len() > 0 { discard sinty.Cascade(fresh, .Fade, sinty.StaggerStep(), sinty.StaggerCap()) }
+    }
+
+    fn fillThread(self) void {
+        const thread = self.thread()
+        if thread < 0 { return }
+        const panel = self.Clone()
+        services.NearbyClientDefault().List("GetMessages", sinty.VariantTuple2(sinty.VariantText(self.device()), sinty.VariantInt64(thread)),
+            fn(list col.Vec<sinty.Variant>) void capture($panel) { panel.showThread(list) })
+    }
+
+    fn showThread(self, messages col.Vec<sinty.Variant>) void {
+        if !self.w.root.IsAlive() { return }
+        clearBox(self.w.bubbles)
+        const first = messages.Len() - 60
+        const panel = self.Clone()
+        messages.Each(fn(index i32, entry sinty.Variant) void capture(first, panel) {
+            if index < first { return }
+            panel.appendBubble(services.NearbyTextOf(entry, "body", ""), services.NearbyFlagOf(entry, "outgoing"), false)
+        })
+        const scroll = self.w.scroll
+        discard sit.AddIdle(sit.PriorityDefaultIdle(), fn() bool capture(scroll) {
+            if scroll.IsAlive() {
+                const place = scroll.GetVadjustment()
+                place.SetValue(place.GetUpper())
+            }
+            false
+        })
+    }
+
+    fn appendBubble(self, body String, mine bool, animate bool) void {
+        const label = sit.NewLabel(body)
+        label.SetWrap(true)
+        label.SetWrapMode(.WordChar)
+        label.SetXalign(0.0)
+        label.SetMaxWidthChars(40)
+        label.SetSelectable(true)
+        label.SetMarginTop(8)
+        label.SetMarginBottom(8)
+        label.SetMarginStart(12)
+        label.SetMarginEnd(12)
+        const bubble = sit.NewBox(.Vertical, 0)
+        bubble.AddCssClass("nearby-bubble")
+        if mine { bubble.AddCssClass("mine") }
+        bubble.Append(label)
+        const bin = sinty.NewMotionBin(bubble).Widget
+        bin.SetHalign(if mine { .End } else { .Start })
+        bin.SetMarginStart(16)
+        bin.SetMarginEnd(16)
+        self.w.bubbles.Append(bin)
+        if animate { discard sinty.Reveal(bin, .FadeSlide, 0) }
+    }
+}
+
+fn loadingRow() sit.ListBoxRow {
+    const row = sit.NewListBoxRow()
+    row.SetActivatable(false)
+    row.SetSelectable(false)
+    const label = sit.NewLabel(tr("Loading conversations. Keep the phone unlocked the first time."))
+    label.SetWrap(true)
+    label.AddCssClass("dim-label")
+    label.SetMarginTop(12)
+    label.SetMarginStart(8)
+    label.SetMarginEnd(8)
+    label.SetXalign(0.0)
+    row.SetChild(label)
+    row
+}
+
+fn initialOf(address String) String {
+    const name = texts.TrimSpace(address)
+    if name == "" { return "#" }
+    const rune = texts.RuneAt(name, 0)
+    if texts.IsLetter(rune.Code) { gio.Utf8Strup(texts.Slice(name, 0, rune.Width)) } else { "#" }
+}
+
+fn conversationRow(entry sinty.Variant) sit.ListBoxRow {
+    const thread = services.NearbyIntOf(entry, "thread")
+    const address = services.NearbyTextOf(entry, "address", "")
+    var body = services.NearbyTextOf(entry, "body", "")
+    if services.NearbyFlagOf(entry, "outgoing") { body = fill(tr("You: %s"), body) }
+    const unread = !services.NearbyFlagOf(entry, "read")
+    const row = sit.NewListBoxRow()
+    row.SetName(format.I64(thread) + " " + address)
+    const box = sit.NewBox(.Horizontal, 10)
+    box.SetMarginTop(8)
+    box.SetMarginBottom(8)
+    box.SetMarginStart(6)
+    box.SetMarginEnd(6)
+    const avatar = sit.NewLabel(initialOf(address))
+    avatar.AddCssClass("nearby-avatar")
+    avatar.SetValign(.Center)
+    box.Append(avatar)
+    const column = sit.NewBox(.Vertical, 2)
+    column.SetHexpand(true)
+    const top = sit.NewBox(.Horizontal, 6)
+    const name = sit.NewLabel(address)
+    name.SetXalign(0.0)
+    name.SetHexpand(true)
+    name.SetEllipsize(.End)
+    if unread { name.AddCssClass("heading") }
+    top.Append(name)
+    const moment = sit.NewLabel(WhenText(services.NearbyIntOf(entry, "date") / 1000, realSeconds()))
+    moment.AddCssClass("dim-label")
+    moment.AddCssClass("caption")
+    top.Append(moment)
+    column.Append(top)
+    const preview = sit.NewLabel(body)
+    preview.SetXalign(0.0)
+    preview.SetEllipsize(.End)
+    preview.AddCssClass(if unread { "caption-heading" } else { "dim-label" })
+    preview.AddCssClass("caption")
+    column.Append(preview)
+    box.Append(column)
+    row.SetChild(box)
+    row
+}
+
+/// Makes the page with the text messages of a phone.
+fn NewMessagesView() MessagesView {
+    const root = sit.NewBox(.Horizontal, 0)
+    const left = sit.NewBox(.Vertical, 0)
+    left.SetSizeRequest(280, -1)
+    left.AddCssClass("nearby-conversations")
+    const list = sit.NewListBox()
+    list.SetSelectionMode(.Single)
+    list.AddCssClass("navigation-sidebar")
+    sinty.ApplyTitlebarInset(list)
+    const listScroll = sit.NewScrolledWindow()
+    listScroll.SetPolicy(.Never, .Automatic)
+    listScroll.SetVexpand(true)
+    listScroll.SetChild(list)
+    left.Append(listScroll)
+    root.Append(left)
+    root.Append(sit.NewSeparator(.Vertical))
+
+    const stack = sit.NewStack()
+    stack.SetHexpand(true)
+    stack.SetTransitionType(.Crossfade)
+    const empty = sinty.NewStatusPage("singularity-share-message", tr("No Conversation Selected"), tr("Pick a conversation, or start a new message."))
+    const start = sit.NewButtonWithLabel(tr("New Message"))
+    start.AddCssClass("pill")
+    start.AddCssClass("suggested-action")
+    start.SetHalign(.Center)
+    empty.SetChild(.Some(start.AsWidget()))
+    discard stack.AddNamed(empty.Root, "empty")
+
+    const thread = sit.NewBox(.Vertical, 0)
+    const title = sit.NewLabel("")
+    title.AddCssClass("heading")
+    title.SetMarginTop(20)
+    title.SetMarginBottom(8)
+    title.SetEllipsize(.End)
+    thread.Append(title)
+    const toBox = sit.NewBox(.Horizontal, 8)
+    toBox.SetMarginStart(16)
+    toBox.SetMarginEnd(16)
+    toBox.SetMarginBottom(8)
+    const toLabel = sit.NewLabel(tr("To"))
+    toLabel.AddCssClass("dim-label")
+    toBox.Append(toLabel)
+    const to = sit.NewEntry()
+    to.SetHexpand(true)
+    to.SetPlaceholderText(tr("Phone Number"))
+    to.SetInputPurpose(.Phone)
+    toBox.Append(to)
+    thread.Append(toBox)
+    const bubbles = sit.NewBox(.Vertical, 6)
+    bubbles.SetMarginTop(8)
+    bubbles.SetMarginBottom(8)
+    bubbles.SetValign(.End)
+    const scroll = scrolledPage(bubbles, 640)
+    thread.Append(scroll)
+    const compose = sit.NewBox(.Horizontal, 8)
+    compose.AddCssClass("nearby-composer")
+    const composer = sit.NewEntry()
+    composer.SetHexpand(true)
+    composer.SetPlaceholderText(tr("Text Message"))
+    compose.Append(composer)
+    const send = sit.NewButtonFromIconName("mail-send-symbolic")
+    send.AddCssClass("suggested-action")
+    send.AddCssClass("circular")
+    send.SetTooltipText(tr("Send"))
+    sit.UpdateAccessibleText(send, .Label, tr("Send"))
+    compose.Append(send)
+    thread.Append(compose)
+    discard stack.AddNamed(thread, "thread")
+    root.Append(stack)
+
+    const panel = MessagesView {
+        w = messagesWidgets {
+            root = root list = list stack = stack title = title toBox = toBox to = to bubbles = bubbles scroll = scroll
+            composer = composer send = send
+        }
+        state = cells.NewCell<messagesState>(messagesState { device = "" thread = -1 address = "" seen = texts.NewList() })
+    }
+    connectMessages(panel, start)
+    panel.updateSend()
+    panel
+}
+
+fn connectMessages(panel MessagesView, start sit.Button) void {
+    const opened = panel.Clone()
+    discard panel.w.list.OnRowActivated(fn(row sit.ListBoxRow) void capture($opened) {
+        const halves = texts.Cut(row.GetName(), " ")
+        if halves.Found { opened.openThread(gio.AsciiStrtoll(halves.Before, 10).Value, halves.After) }
+    })
+    const started = panel.Clone()
+    discard start.OnClicked(fn() void capture($started) { started.NewMessage() })
+    const typed = panel.Clone()
+    discard panel.w.to.OnChanged(fn() void capture($typed) { typed.updateSend() })
+    const written = panel.Clone()
+    discard panel.w.composer.OnChanged(fn() void capture($written) { written.updateSend() })
+    const entered = panel.Clone()
+    discard panel.w.composer.OnActivate(fn() void capture($entered) { entered.send() })
+    const clicked = panel.Clone()
+    discard panel.w.send.OnClicked(fn() void capture($clicked) { clicked.send() })
+    const talked = panel.Clone()
+    services.NearbyClientDefault().OnConversationsChanged(fn(id String) void capture($talked) {
+        if id != talked.device() || !talked.w.root.IsAlive() { return }
+        talked.fillList()
+        if talked.thread() >= 0 { talked.fillThread() }
+    })
+}

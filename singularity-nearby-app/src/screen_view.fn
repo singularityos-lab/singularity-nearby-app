@@ -1,0 +1,172 @@
+package main
+
+import sinty
+import sinty.cells
+import sinty.services
+import sit
+import std.text
+
+struct screenState {
+    id String
+    connecting bool
+}
+
+struct screenWidgets {
+    root sit.Box
+    name sit.Label
+    status sit.Label
+    show sit.Button
+    problem sit.Label
+}
+
+fn connectLimit() u32 { 60 }
+
+/// The page of a screen of the network.
+struct ScreenView {
+    w screenWidgets
+    state cells.Cell<screenState>
+
+    fn Clone(self) ScreenView { ScreenView { w = self.w state = self.state.Clone() } }
+
+    fn connecting(self) bool { cells.Read<screenState, bool>(self.state, fn(state screenState) bool { state.connecting }) }
+
+    fn setConnecting(self, connecting bool) void {
+        self.state.Edit(fn(&state screenState) void capture(connecting) { state.connecting = connecting })
+    }
+
+    fn screenId(self) String { cells.Read<screenState, String>(self.state, fn(state screenState) String { text.Copy(state.id) }) }
+
+    fn ShowScreen(self, id String) void {
+        self.state.Edit(fn(&state screenState) void capture(id) {
+            state.id = text.Copy(id)
+            state.connecting = false
+        })
+        self.w.problem.SetVisible(false)
+        self.update()
+    }
+
+    fn target(self) Option<services.ScreenTarget> {
+        const wanted = self.screenId()
+        var found Option<services.ScreenTarget> = .None
+        services.ScreenTargetsDefault().Targets().Each(fn(index i32, target services.ScreenTarget) void capture(wanted, &found) {
+            discard index
+            if found.IsNone() && target.Id == wanted { found = .Some(target.Clone()) }
+        })
+        found
+    }
+
+    fn update(self) void {
+        if !self.w.root.IsAlive() { return }
+        const target = self.target() else {
+            self.w.status.SetLabel(tr("No longer found on the network"))
+            self.w.show.SetSensitive(false)
+            return
+        }
+        const shown = services.ScreenTargetsDefault().IsShowing(target)
+        if shown { self.setConnecting(false) }
+        self.w.name.SetLabel(target.Name)
+        if self.connecting() {
+            self.w.status.SetLabel(tr("Connecting…"))
+            self.w.show.SetLabel(tr("Show Your Screen"))
+            self.w.show.SetSensitive(false)
+            return
+        }
+        self.w.status.SetLabel(if shown { tr("Showing your screen") } else { target.Description() })
+        self.w.show.SetLabel(if shown { tr("Stop Showing") } else { tr("Show Your Screen") })
+        self.w.show.SetSensitive(true)
+    }
+
+    fn failed(self, reason String) void {
+        if !self.w.root.IsAlive() { return }
+        self.setConnecting(false)
+        self.update()
+        self.w.problem.SetLabel(fill(tr("Can't show the screen: %s"), reason))
+        self.w.problem.SetVisible(true)
+    }
+
+    fn toggle(self) void {
+        const target = self.target() else { return }
+        const screens = services.ScreenTargetsDefault()
+        self.w.problem.SetVisible(false)
+        if screens.IsShowing(target) {
+            screens.Stop()
+            return
+        }
+        self.setConnecting(true)
+        self.update()
+        screens.Show(target)
+        const panel = self.Clone()
+        const id = text.Copy(target.Id)
+        discard sit.AddTimeoutSeconds(sit.PriorityDefault(), connectLimit(), fn() bool capture($panel, $id) {
+            if panel.screenId() == id && panel.connecting() {
+                panel.setConnecting(false)
+                panel.update()
+            }
+            false
+        })
+    }
+}
+
+/// Puts a page in a scroller that keeps it readable on wide windows.
+fn scrolledPage(page sit.Widget, width i32) sit.ScrolledWindow {
+    const scroll = sit.NewScrolledWindow()
+    scroll.SetPolicy(.Never, .Automatic)
+    scroll.SetVexpand(true)
+    scroll.SetChild(sinty.NewClamp(page, width))
+    scroll
+}
+
+/// Makes the page of a screen.
+fn NewScreenView() ScreenView {
+    const root = sit.NewBox(.Vertical, 0)
+    const page = sit.NewBox(.Vertical, 18)
+    page.AddCssClass("nearby-page")
+    sinty.ApplyTitlebarInset(page)
+    const header = sit.NewBox(.Horizontal, 18)
+    const icon = sit.NewImageFromIconName(sinty.LargeIconName("video-display-symbolic"))
+    icon.SetPixelSize(88)
+    header.Append(icon)
+    const titles = sit.NewBox(.Vertical, 4)
+    titles.SetValign(.Center)
+    titles.SetHexpand(true)
+    const name = sit.NewLabel("")
+    name.SetXalign(0.0)
+    name.AddCssClass("title-1")
+    name.SetEllipsize(.End)
+    titles.Append(name)
+    const status = sit.NewLabel("")
+    status.SetXalign(0.0)
+    status.AddCssClass("dim-label")
+    titles.Append(status)
+    header.Append(titles)
+    page.Append(header)
+
+    const actions = sit.NewBox(.Horizontal, 8)
+    actions.AddCssClass("nearby-actions")
+    const show = sit.NewButton()
+    show.AddCssClass("pill")
+    show.AddCssClass("suggested-action")
+    actions.Append(show)
+    page.Append(actions)
+
+    const problem = sit.NewLabel("")
+    problem.SetXalign(0.0)
+    problem.SetWrap(true)
+    problem.AddCssClass("error")
+    problem.SetVisible(false)
+    page.Append(problem)
+    root.Append(scrolledPage(page, 680))
+
+    const panel = ScreenView {
+        w = screenWidgets { root = root name = name status = status show = show problem = problem }
+        state = cells.NewCell<screenState>(screenState { id = "" connecting = false })
+    }
+    const clicked = panel.Clone()
+    discard show.OnClicked(fn() void capture($clicked) { clicked.toggle() })
+    const screens = services.ScreenTargetsDefault()
+    const changed = panel.Clone()
+    screens.OnChanged(fn() void capture($changed) { changed.update() })
+    const failing = panel.Clone()
+    screens.OnFailed(fn(reason String) void capture($failing) { failing.failed(reason) })
+    panel
+}

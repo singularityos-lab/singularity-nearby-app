@@ -1,0 +1,659 @@
+package main
+
+import sinty
+import sinty.cells
+import sinty.collections as col
+import sinty.i18n
+import sinty.services
+import sit
+import std.text
+import texts
+
+/// One transfer in the page of its device.
+struct TransferRow {
+    Row sinty.PreferencesRow
+    title sit.Label
+    status sit.Label
+    bar sit.ProgressBar
+    buttons sit.Box
+
+    fn Update(self, item TransferItem) void {
+        self.title.SetLabel(item.Name)
+        self.status.SetLabel(item.Status())
+        self.bar.SetVisible(item.State == "running")
+        self.bar.SetFraction(ProgressFraction(item.Done, item.Total))
+        if item.State == "failed" { self.status.AddCssClass("error") } else { self.status.RemoveCssClass("error") }
+        clearBox(self.buttons)
+        if item.State == "waiting" && item.Batch != "" {
+            const no = sit.NewButtonWithLabel(tr("Decline"))
+            const declined = text.Copy(item.Batch)
+            discard no.OnClicked(fn() void capture($declined) { answerTransfer(declined, false) })
+            self.buttons.Append(no)
+            const yes = sit.NewButtonWithLabel(tr("Accept"))
+            yes.AddCssClass("suggested-action")
+            const accepted = text.Copy(item.Batch)
+            discard yes.OnClicked(fn() void capture($accepted) { answerTransfer(accepted, true) })
+            self.buttons.Append(yes)
+            return
+        }
+        if item.State == "done" && item.Incoming && text.StartsWith(item.Detail, "/") {
+            const open = sit.NewButtonWithLabel(tr("Open"))
+            const path = text.Copy(item.Detail)
+            discard open.OnClicked(fn() void capture($path) { OpenReceivedFile(path) })
+            self.buttons.Append(open)
+        }
+    }
+}
+
+fn answerTransfer(batch String, accept bool) void {
+    TransfersDefault().MarkBatch(batch, if accept { "running" } else { "failed" })
+    if accept {
+        simply("AcceptTransfer", sinty.VariantTuple2(sinty.VariantText(batch), sinty.VariantBool(false)))
+    } else {
+        simply("RejectTransfer", oneText(batch))
+    }
+}
+
+fn rowBox() sit.Box {
+    const box = sit.NewBox(.Horizontal, 12)
+    box.SetMarginTop(10)
+    box.SetMarginBottom(10)
+    box.SetMarginStart(12)
+    box.SetMarginEnd(12)
+    box
+}
+
+/// Makes the row of a transfer.
+fn NewTransferRow(item TransferItem) TransferRow {
+    const row = sinty.NewPreferencesRow()
+    row.Row.SetActivatable(false)
+    const box = rowBox()
+    const icon = sit.NewImageFromIconName(if item.Incoming { "folder-download-symbolic" } else { "document-send-symbolic" })
+    icon.SetValign(.Center)
+    box.Append(icon)
+    const column = sit.NewBox(.Vertical, 4)
+    column.SetHexpand(true)
+    const title = sit.NewLabel(item.Name)
+    title.SetXalign(0.0)
+    title.SetEllipsize(.Middle)
+    column.Append(title)
+    const status = sit.NewLabel("")
+    status.SetXalign(0.0)
+    status.AddCssClass("dim-label")
+    status.AddCssClass("caption")
+    status.SetEllipsize(.End)
+    column.Append(status)
+    const bar = sit.NewProgressBar()
+    column.Append(bar)
+    box.Append(column)
+    const buttons = sit.NewBox(.Horizontal, 6)
+    buttons.SetValign(.Center)
+    box.Append(buttons)
+    row.Row.SetChild(box)
+    const made = TransferRow { Row = row title = title status = status bar = bar buttons = buttons }
+    made.Update(item)
+    made
+}
+
+struct deviceState {
+    device String
+    shown String
+    syncing bool
+    transfersSignature String
+    mediaSignature String
+    transferRows col.Map<TransferRow>
+    features col.Map<sinty.SwitchRow>
+}
+
+struct deviceWidgets {
+    root sit.Box
+    scroll sit.ScrolledWindow
+    icon sit.Image
+    iconBin sinty.MotionBin
+    name sit.Label
+    status sit.Label
+    battery sit.Box
+    batteryIcon sit.Image
+    batteryBar sit.LevelBar
+    batteryLabel sit.Label
+    send sit.Button
+    link sit.Button
+    ring sit.Button
+    drop DropZone
+    transfers sinty.PreferencesGroup
+    media sinty.PreferencesGroup
+    phone sinty.PreferencesGroup
+    messages sinty.ActionRow
+    notifications sinty.ActionRow
+    screen sinty.PreferencesGroup
+    showHere sinty.ActionRow
+    showHereButton sit.Button
+    useAsScreen sinty.ActionRow
+    clipboard sinty.SwitchRow
+    always sinty.SwitchRow
+}
+
+/// The page of a paired device.
+struct DeviceView {
+    w deviceWidgets
+    state cells.Cell<deviceState>
+
+    fn Clone(self) DeviceView { DeviceView { w = self.w state = self.state.Clone() } }
+
+    fn device(self) String { cells.Read<deviceState, String>(self.state, fn(state deviceState) String { text.Copy(state.device) }) }
+
+    fn found(self) Option<services.NearbyDevice> { services.NearbyClientDefault().Find(self.device()) }
+
+    fn syncing(self) bool { cells.Read<deviceState, bool>(self.state, fn(state deviceState) bool { state.syncing }) }
+
+    fn setSyncing(self, syncing bool) void { self.state.Edit(fn(&state deviceState) void capture(syncing) { state.syncing = syncing }) }
+
+    /// Shows a device; a new one starts at the top of the page.
+    fn ShowDevice(self, id String) void {
+        const fresh = cells.Change<deviceState, bool>(self.state, fn(&state deviceState) bool capture(id) {
+            const other = state.shown != text.Copy(id)
+            state.device = text.Copy(id)
+            state.shown = text.Copy(id)
+            other
+        })
+        self.sync()
+        if fresh {
+            self.w.scroll.GetVadjustment().SetValue(0.0)
+            discard sinty.Reveal(self.w.iconBin.Widget, .ScaleFade, 0)
+            simply("RequestConversations", oneText(id))
+        }
+        self.syncMedia()
+        self.syncMessages()
+    }
+
+    fn ring(self) void {
+        simply("Ring", oneText(self.device()))
+        const bin = self.w.iconBin
+        sinty.SpringTo<sinty.MotionBin>(bin, "scale", 1.08, .Bouncy, .None).OnDone(fn() void capture(bin) {
+            discard sinty.SpringTo<sinty.MotionBin>(bin, "scale", 1.0, .Snappy, .None)
+        })
+    }
+
+    fn toggleDesktop(self) void {
+        const device = self.found() else { return }
+        simply(if device.ShowingDesktopOf { "StopDesktopOf" } else { "ShowDesktopOf" }, oneText(device.Id))
+    }
+
+    fn sync(self) void {
+        if !self.w.root.IsAlive() { return }
+        const device = self.found() else { return }
+        const w = self.w
+        w.icon.SetFromIconName(DeviceIcon(device.DeviceType))
+        w.name.SetLabel(device.Name)
+        w.status.SetLabel(connectionText(device))
+        const battery = device.Battery >= 0 && device.HasPlugin("battery")
+        w.battery.SetVisible(battery)
+        if battery {
+            w.batteryIcon.SetFromIconName(device.BatteryIcon())
+            w.batteryBar.SetValue(f64.From(device.Battery))
+            w.batteryLabel.SetLabel(BatteryText(device.Battery, device.Charging))
+        }
+        const share = device.Usable() && device.HasPlugin("share")
+        w.send.SetSensitive(share)
+        w.link.SetSensitive(share)
+        w.ring.SetVisible(device.HasPlugin("findmyphone") && device.SupportsFind)
+        w.ring.SetSensitive(device.Usable())
+        w.drop.Root.SetVisible(share)
+        w.drop.SetDeviceName(device.Name)
+
+        const here = device.CanShowDesktopOf || device.ShowingDesktopOf
+        w.showHere.Row.SetVisible(here)
+        w.showHere.SetTitle(fill(tr("Show %s Here"), device.Name))
+        w.showHere.SetSubtitle(if device.ShowingDesktopOf {
+            tr("Open in a window on this device")
+        } else {
+            tr("Opens its desktop in a window you control with this keyboard and pointer")
+        })
+        w.showHereButton.SetLabel(if device.ShowingDesktopOf { tr("Stop") } else { tr("Open") })
+        w.showHereButton.SetSensitive(device.Usable())
+        w.useAsScreen.Row.SetVisible(device.CanShowDesktopOn)
+        w.useAsScreen.SetTitle(fill(tr("Use %s as a Screen"), device.Name))
+        w.useAsScreen.SetSubtitle(fill(tr("Shows this desktop on %s after it accepts"), device.Name))
+        w.screen.Root.SetVisible(here || device.CanShowDesktopOn)
+
+        const messages = device.HasPlugin("sms") && device.SupportsSms
+        const notifications = device.HasPlugin("notifications")
+        w.phone.Root.SetVisible(messages || notifications)
+        w.messages.Row.SetVisible(messages)
+        w.notifications.Row.SetVisible(notifications)
+        const count = device.NotificationCount
+        w.notifications.SetSubtitle(if count > 0 {
+            fillNumber(i18n.TrNIn("singularity-nearby-app", "%d notification from the phone", "%d notifications from the phone", count), i64.From(count))
+        } else {
+            tr("No notifications from the phone")
+        })
+        self.syncSwitches(device)
+        self.syncTransfers()
+    }
+
+    fn syncSwitches(self, device services.NearbyDevice) void {
+        self.setSyncing(true)
+        self.w.clipboard.SetActive(device.HasPlugin("clipboard"))
+        self.w.always.SetActive(device.AlwaysAllowFiles)
+        self.w.always.Action.Row.SetVisible(device.HasPlugin("share"))
+        const commands = services.NearbyClientDefault().RunCommandsAllowed()
+        const plugins = services.NearbyPlugins()
+        var index = 0
+        while index < plugins.Len() {
+            const plugin = plugins.At(index)
+            index += 1
+            const row = self.feature(plugin) else { continue }
+            row.SetActive(device.HasPlugin(plugin))
+            row.Action.Row.SetVisible(plugin != "runcommand" || commands)
+        }
+        self.setSyncing(false)
+    }
+
+    fn feature(self, plugin String) Option<sinty.SwitchRow> {
+        cells.Read<deviceState, Option<sinty.SwitchRow>>(self.state, fn(state deviceState) Option<sinty.SwitchRow> capture(plugin) {
+            var found Option<sinty.SwitchRow> = .None
+            discard state.features.Visit(plugin, fn(row sinty.SwitchRow) void capture(&found) { found = .Some(row) })
+            found
+        })
+    }
+
+    fn updateTransfer(self, item TransferItem) void {
+        const key = text.Copy(item.Id)
+        const row = cells.Read<deviceState, Option<TransferRow>>(self.state, fn(state deviceState) Option<TransferRow> capture(key) {
+            var found Option<TransferRow> = .None
+            discard state.transferRows.Visit(key, fn(row TransferRow) void capture(&found) { found = .Some(row) })
+            found
+        }) else { return }
+        row.Update(item)
+    }
+
+    fn progressed(self, id String) void {
+        if !self.w.root.IsAlive() { return }
+        const item = TransfersDefault().Find(id) else { return }
+        self.updateTransfer(item)
+    }
+
+    fn syncTransfers(self) void {
+        if !self.w.root.IsAlive() { return }
+        const list = TransfersDefault().ForDevice(self.device())
+        var signature = self.device()
+        list.Each(fn(index i32, item TransferItem) void capture(&signature) {
+            discard index
+            signature += "|" + item.Id + ":" + item.State + ":" + item.Batch
+        })
+        const same = cells.Change<deviceState, bool>(self.state, fn(&state deviceState) bool capture(signature) {
+            if state.transfersSignature == signature { return true }
+            state.transfersSignature = text.Copy(signature)
+            state.transferRows.Clear()
+            false
+        })
+        const panel = self.Clone()
+        if same {
+            list.Each(fn(index i32, item TransferItem) void capture(panel) {
+                discard index
+                panel.updateTransfer(item)
+            })
+            return
+        }
+        self.w.transfers.Clear()
+        self.w.transfers.Root.SetVisible(list.Len() > 0)
+        list.Each(fn(index i32, item TransferItem) void capture(panel) {
+            if index >= 6 { return }
+            const row = NewTransferRow(item)
+            const key = text.Copy(item.Id)
+            panel.state.Edit(fn(&state deviceState) void capture(key, row) { state.transferRows.Set(key, row) })
+            panel.w.transfers.AddRow(row.Row.Row)
+        })
+    }
+
+    fn syncMessages(self) void {
+        if !self.w.root.IsAlive() { return }
+        const device = self.found() else { return }
+        if !device.HasPlugin("sms") { return }
+        const row = self.w.messages
+        services.NearbyClientDefault().List("GetConversations", oneText(device.Id), fn(list col.Vec<sinty.Variant>) void capture(row) {
+            if !row.Row.IsAlive() { return }
+            if list.Len() == 0 {
+                row.SetSubtitle(tr("Read and send text messages"))
+                return
+            }
+            list.Visit(0, fn(entry sinty.Variant) void capture(row) {
+                row.SetSubtitle(services.NearbyTextOf(entry, "address", "") + ": " + services.NearbyTextOf(entry, "body", ""))
+            })
+        })
+    }
+
+    fn syncMedia(self) void {
+        if !self.w.root.IsAlive() { return }
+        const device = self.found() else {
+            self.w.media.Root.SetVisible(false)
+            return
+        }
+        if !device.HasPlugin("mpris") {
+            self.w.media.Root.SetVisible(false)
+            return
+        }
+        const panel = self.Clone()
+        services.NearbyClientDefault().List("GetPlayers", oneText(device.Id), fn(players col.Vec<sinty.Variant>) void capture($panel) {
+            panel.showMedia(players)
+        })
+    }
+
+    fn showMedia(self, players col.Vec<sinty.Variant>) void {
+        if !self.w.root.IsAlive() { return }
+        const id = self.device()
+        var signature = text.Copy(id)
+        players.Each(fn(index i32, player sinty.Variant) void capture(&signature) {
+            discard index
+            signature += "|" + services.NearbyTextOf(player, "name", "") + ":" + services.NearbyTextOf(player, "title", "") + ":" +
+                services.NearbyTextOf(player, "artist", "") + ":" + if services.NearbyFlagOf(player, "playing") { "1" } else { "0" }
+        })
+        const same = cells.Change<deviceState, bool>(self.state, fn(&state deviceState) bool capture(signature) {
+            const known = state.mediaSignature == signature
+            state.mediaSignature = text.Copy(signature)
+            known
+        })
+        if same { return }
+        const group = self.w.media
+        group.Clear()
+        players.Each(fn(index i32, player sinty.Variant) void capture(group, id) {
+            discard index
+            const title = services.NearbyTextOf(player, "title", "")
+            const artist = services.NearbyTextOf(player, "artist", "")
+            if title == "" && artist == "" { return }
+            const name = services.NearbyTextOf(player, "name", "")
+            group.AddRow(mediaRow(id, name, title, artist, services.NearbyFlagOf(player, "playing")))
+        })
+        group.Root.SetVisible(group.RowCount() > 0)
+    }
+}
+
+fn connectionText(device services.NearbyDevice) String {
+    if !device.Reachable { return fill(tr("Not connected. Open KDE Connect on %s."), device.Name) }
+    if device.Address != "" { tr("Connected over the local network") } else { tr("Connected") }
+}
+
+fn mediaRow(device String, player String, title String, artist String, playing bool) sit.ListBoxRow {
+    const row = sinty.NewPreferencesRow()
+    row.Row.SetActivatable(false)
+    const box = rowBox()
+    const art = sit.NewImageFromIconName("audio-x-generic")
+    art.SetPixelSize(40)
+    box.Append(art)
+    const column = sit.NewBox(.Vertical, 2)
+    column.SetHexpand(true)
+    column.SetValign(.Center)
+    const heading = sit.NewLabel(if title != "" { title } else { player })
+    heading.SetXalign(0.0)
+    heading.AddCssClass("heading")
+    heading.SetEllipsize(.End)
+    column.Append(heading)
+    const byline = sit.NewLabel(if artist != "" { fill2(tr("%s, on %s"), artist, player) } else { text.Copy(player) })
+    byline.SetXalign(0.0)
+    byline.AddCssClass("dim-label")
+    byline.SetEllipsize(.End)
+    column.Append(byline)
+    box.Append(column)
+    const controls = sit.NewBox(.Horizontal, 2)
+    controls.SetValign(.Center)
+    controls.Append(mediaButton("media-skip-backward-symbolic", tr("Previous"), device, player, "Previous"))
+    const icon = if playing { "media-playback-pause-symbolic" } else { "media-playback-start-symbolic" }
+    const play = mediaButton(icon, if playing { tr("Pause") } else { tr("Play") }, device, player, "PlayPause")
+    play.AddCssClass("nearby-play")
+    controls.Append(play)
+    controls.Append(mediaButton("media-skip-forward-symbolic", tr("Next"), device, player, "Next"))
+    box.Append(controls)
+    row.Row.SetChild(box)
+    row.Row
+}
+
+fn mediaButton(icon String, label String, device String, player String, command String) sit.Button {
+    const button = sit.NewButtonFromIconName(icon)
+    button.AddCssClass("circular")
+    button.AddCssClass("flat")
+    button.SetTooltipText(label)
+    sit.UpdateAccessibleText(button, .Label, label)
+    const target = text.Copy(device)
+    const name = text.Copy(player)
+    const wanted = text.Copy(command)
+    discard button.OnClicked(fn() void capture($target, $name, $wanted) { simply("MediaAction", textsOf(target, name, wanted)) })
+    button
+}
+
+fn chevron() sit.Image {
+    const image = sit.NewImageFromIconName("go-next-symbolic")
+    image.SetPixelSize(12)
+    image.AddCssClass("dim-label")
+    image.SetValign(.Center)
+    image
+}
+
+fn pillButton(icon String, label String) sit.Button {
+    const button = sit.NewButton()
+    const box = sit.NewBox(.Horizontal, 6)
+    box.Append(sit.NewImageFromIconName(icon))
+    box.Append(sit.NewLabel(label))
+    button.SetChild(box)
+    button.AddCssClass("pill")
+    button
+}
+
+fn pluginSwitched(panel DeviceView, plugin String, row sinty.SwitchRow) void {
+    if panel.syncing() { return }
+    simply("SetPluginEnabled", sinty.VariantTuple3(sinty.VariantText(panel.device()), sinty.VariantText(plugin), sinty.VariantBool(row.Active())))
+}
+
+fn navigationRow(title String, subtitle String, icon String) sinty.ActionRow {
+    const row = sinty.NewActionRow(title, subtitle)
+    row.SetIconName(icon)
+    row.Row.SetActivatable(true)
+    row.AddSuffix(chevron())
+    row
+}
+
+/// Makes the page of a paired device.
+fn NewDeviceView() DeviceView {
+    const root = sit.NewBox(.Vertical, 0)
+    const page = sit.NewBox(.Vertical, 18)
+    page.AddCssClass("nearby-page")
+    sinty.ApplyTitlebarInset(page)
+
+    const header = sit.NewBox(.Horizontal, 18)
+    const icon = sit.NewImageFromIconName("phone")
+    icon.SetPixelSize(88)
+    const iconBin = sinty.NewMotionBin(icon)
+    header.Append(iconBin.Widget)
+    const titles = sit.NewBox(.Vertical, 4)
+    titles.SetValign(.Center)
+    titles.SetHexpand(true)
+    const name = sit.NewLabel("")
+    name.SetXalign(0.0)
+    name.AddCssClass("title-1")
+    name.SetEllipsize(.End)
+    titles.Append(name)
+    const status = sit.NewLabel("")
+    status.SetXalign(0.0)
+    status.AddCssClass("dim-label")
+    titles.Append(status)
+    const battery = sit.NewBox(.Horizontal, 8)
+    battery.SetMarginTop(4)
+    const batteryIcon = sit.NewImageFromIconName("battery-full-symbolic")
+    battery.Append(batteryIcon)
+    const batteryBar = sit.NewLevelBarForInterval(0.0, 100.0)
+    batteryBar.SetSizeRequest(120, -1)
+    batteryBar.SetValign(.Center)
+    batteryBar.AddCssClass("nearby-battery")
+    battery.Append(batteryBar)
+    const batteryLabel = sit.NewLabel("")
+    batteryLabel.AddCssClass("numeric")
+    battery.Append(batteryLabel)
+    titles.Append(battery)
+    header.Append(titles)
+    page.Append(header)
+
+    const actions = sit.NewBox(.Horizontal, 8)
+    actions.AddCssClass("nearby-actions")
+    const send = pillButton("document-send-symbolic", tr("Send Files…"))
+    send.AddCssClass("suggested-action")
+    actions.Append(send)
+    const link = pillButton("insert-link-symbolic", tr("Send Link…"))
+    actions.Append(link)
+    const ring = pillButton("audio-volume-high-symbolic", tr("Ring"))
+    actions.Append(ring)
+    page.Append(actions)
+
+    const state = cells.NewCell<deviceState>(deviceState {
+        device = "" shown = "" syncing = false transfersSignature = "" mediaSignature = ""
+        transferRows = col.NewMap<TransferRow>() features = col.NewMap<sinty.SwitchRow>()
+    })
+    const dropping = state.Clone()
+    const browsing = state.Clone()
+    const drop = NewDropZone(fn(files texts.List) void capture($dropping) { sendTo(deviceOf(dropping), files) },
+        fn() void capture($browsing) { chooseFor(deviceOf(browsing)) })
+    page.Append(drop.Root)
+
+    const transfers = sinty.NewPreferencesGroup(tr("Transfers"))
+    page.Append(transfers.Root)
+    const media = sinty.NewPreferencesGroup(tr("Now Playing"))
+    page.Append(media.Root)
+
+    const phone = sinty.NewPreferencesGroup(tr("Phone"))
+    const messages = navigationRow(tr("Messages"), tr("Read and send text messages"), "mail-message-new-symbolic")
+    phone.AddRow(messages.Row)
+    const notifications = navigationRow(tr("Notifications"), "", "preferences-system-notifications-symbolic")
+    phone.AddRow(notifications.Row)
+    page.Append(phone.Root)
+
+    const screen = sinty.NewPreferencesGroup(tr("Screen"))
+    const showHere = sinty.NewActionRow("", "")
+    showHere.SetIconName("video-display-symbolic")
+    const showHereButton = sit.NewButtonWithLabel(tr("Open"))
+    showHereButton.SetValign(.Center)
+    showHere.AddSuffix(showHereButton)
+    screen.AddRow(showHere.Row)
+    const useAsScreen = sinty.NewActionRow("", "")
+    useAsScreen.SetIconName("video-display-symbolic")
+    const useButton = sit.NewButtonWithLabel(tr("Share"))
+    useButton.SetValign(.Center)
+    useAsScreen.AddSuffix(useButton)
+    screen.AddRow(useAsScreen.Row)
+    page.Append(screen.Root)
+
+    const sharing = sinty.NewPreferencesGroup(tr("Sharing"))
+    const clipboard = sinty.NewSwitchRow(tr("Shared Clipboard"), tr("Copy on one device, paste on the other"), false)
+    sharing.AddRow(clipboard.Action.Row)
+    const always = sinty.NewSwitchRow(tr("Accept Files Without Asking"),
+        tr("Files from this device go straight to the Received Files folder"), false)
+    sharing.AddRow(always.Action.Row)
+    page.Append(sharing.Root)
+
+    const features = sinty.NewDescribedPreferencesGroup(tr("Features"), tr("Turned off features ignore everything the device sends for them."))
+    page.Append(features.Root)
+
+    const unpair = sit.NewButtonWithLabel(tr("Unpair"))
+    unpair.AddCssClass("pill")
+    unpair.AddCssClass("destructive-action")
+    unpair.SetHalign(.Center)
+    unpair.SetMarginTop(6)
+    page.Append(unpair)
+    const scroll = scrolledPage(page, 680)
+    root.Append(scroll)
+
+    const panel = DeviceView {
+        w = deviceWidgets {
+            root = root scroll = scroll icon = icon iconBin = iconBin name = name status = status battery = battery
+            batteryIcon = batteryIcon batteryBar = batteryBar batteryLabel = batteryLabel send = send link = link ring = ring
+            drop = drop transfers = transfers media = media phone = phone messages = messages notifications = notifications
+            screen = screen showHere = showHere showHereButton = showHereButton useAsScreen = useAsScreen
+            clipboard = clipboard always = always
+        }
+        state = state
+    }
+    addFeatures(panel, features)
+    connectDevice(panel, useButton, unpair)
+    followDevice(panel)
+    panel
+}
+
+fn deviceOf(state cells.Cell<deviceState>) String { cells.Read<deviceState, String>(state, fn(state deviceState) String { text.Copy(state.device) }) }
+
+fn sendTo(device String, files texts.List) void {
+    withWindow(fn(window NearbyWindow) void capture(device, files) { window.SendTo(device, files) })
+}
+
+fn chooseFor(device String) void { withWindow(fn(window NearbyWindow) void capture(device) { window.SendFiles(device) }) }
+
+fn addFeatures(panel DeviceView, group sinty.PreferencesGroup) void {
+    const plugins = services.NearbyPlugins()
+    var index = 0
+    while index < plugins.Len() {
+        const plugin = plugins.At(index)
+        index += 1
+        if plugin == "clipboard" { continue }
+        const row = sinty.NewSwitchRow(services.NearbyFeatureTitle(plugin), services.NearbyFeatureDescription(plugin), false)
+        const switched = panel.Clone()
+        const name = text.Copy(plugin)
+        row.OnActiveChanged(fn() void capture($switched, $name, row) { pluginSwitched(switched, name, row) })
+        panel.state.Edit(fn(&state deviceState) void capture(plugin, row) { state.features.Set(plugin, row) })
+        group.AddRow(row.Action.Row)
+    }
+}
+
+fn connectDevice(panel DeviceView, useButton sit.Button, unpair sit.Button) void {
+    const sending = panel.Clone()
+    discard panel.w.send.OnClicked(fn() void capture($sending) { chooseFor(sending.device()) })
+    const linking = panel.Clone()
+    discard panel.w.link.OnClicked(fn() void capture($linking) { SendLink(linking.device()) })
+    const ringing = panel.Clone()
+    discard panel.w.ring.OnClicked(fn() void capture($ringing) { ringing.ring() })
+    const reading = panel.Clone()
+    panel.w.messages.OnActivated(fn() void capture($reading) {
+        const id = reading.device()
+        withWindow(fn(window NearbyWindow) void capture(id) { window.ShowMessages(id) })
+    })
+    const noticing = panel.Clone()
+    panel.w.notifications.OnActivated(fn() void capture($noticing) {
+        const id = noticing.device()
+        withWindow(fn(window NearbyWindow) void capture(id) { window.ShowNotifications(id) })
+    })
+    const showing = panel.Clone()
+    discard panel.w.showHereButton.OnClicked(fn() void capture($showing) { showing.toggleDesktop() })
+    const using = panel.Clone()
+    discard useButton.OnClicked(fn() void capture($using) { simply("ShowDesktopOn", oneText(using.device())) })
+    const pasting = panel.Clone()
+    const clipboard = panel.w.clipboard
+    clipboard.OnActiveChanged(fn() void capture($pasting, clipboard) { pluginSwitched(pasting, "clipboard", clipboard) })
+    const accepting = panel.Clone()
+    const always = panel.w.always
+    always.OnActiveChanged(fn() void capture($accepting, always) {
+        if accepting.syncing() { return }
+        simply("SetAlwaysAllowFiles", sinty.VariantTuple2(sinty.VariantText(accepting.device()), sinty.VariantBool(always.Active())))
+    })
+    const leaving = panel.Clone()
+    discard unpair.OnClicked(fn() void capture($leaving) {
+        const id = leaving.device()
+        withWindow(fn(window NearbyWindow) void capture(id) { window.confirmUnpair(id) })
+    })
+    const dropped = panel.Clone()
+    AttachDrop(panel.w.root, fn(files texts.List) void capture($dropped) {
+        const device = dropped.found() else { return }
+        if device.Usable() && device.HasPlugin("share") { sendTo(device.Id, files) }
+    }, .None)
+}
+
+fn followDevice(panel DeviceView) void {
+    const client = services.NearbyClientDefault()
+    const changed = panel.Clone()
+    client.OnChanged(fn() void capture($changed) { changed.sync() })
+    const media = panel.Clone()
+    client.OnMediaChanged(fn(id String) void capture($media) { if id == media.device() { media.syncMedia() } })
+    const notified = panel.Clone()
+    client.OnNotificationsChanged(fn(id String) void capture($notified) { if id == notified.device() { notified.sync() } })
+    const talked = panel.Clone()
+    client.OnConversationsChanged(fn(id String) void capture($talked) { if id == talked.device() { talked.syncMessages() } })
+    const transfers = TransfersDefault()
+    const listed = panel.Clone()
+    transfers.OnChanged(fn() void capture($listed) { listed.syncTransfers() })
+    const moved = panel.Clone()
+    transfers.OnProgress(fn(id String) void capture($moved) { moved.progressed(id) })
+}

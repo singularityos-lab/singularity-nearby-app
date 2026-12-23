@@ -1,0 +1,446 @@
+package main
+
+import sinty
+import sinty.collections as col
+import sinty.i18n
+import sinty.services
+import sit
+import std.text
+import texts
+
+fn presenterCode() u64 { 1 }
+
+fn dockCode() u64 { 2 }
+
+fn clearHistoryCode() u64 { 3 }
+
+fn uniqueName() String { "dev.sinty.Nearby.App" }
+
+fn presenterPath() String { "/dev/sinty/Nearby/App" }
+
+fn presenterInterface() String { "dev.sinty.NearbyApp1" }
+
+fn presenterXml() String {
+    "<node><interface name='dev.sinty.NearbyApp1'><method name='Present'>" +
+        "<arg type='s' name='device_id' direction='in'/><arg type='s' name='page' direction='in'/></method></interface></node>"
+}
+
+struct sessionState {
+    host Option<sinty.AppHost>
+    window Option<NearbyWindow>
+    transfers Option<TransferStore>
+    dock Option<sinty.DockMenu>
+    dockSignature String
+    pendingDevice String
+    pendingPage String
+    serviceMode bool
+    passed bool
+    held bool
+    idle u32
+}
+
+@threadlocal
+var session sessionState = sessionState {
+    host = .None window = .None transfers = .None dock = .None dockSignature = "" pendingDevice = "" pendingPage = ""
+    serviceMode = false passed = false held = false idle = 0
+}
+
+fn appHost() sinty.AppHost {
+    const found = session.With(fn(state sessionState) Option<sinty.AppHost> {
+        match state.host {
+            Some(host): .Some(sinty.AppHost { Application = sinty.ApplicationHandle(host.Application) })
+            None: .None
+        }
+    }) else { panic("the application has not started") }
+    found
+}
+
+fn nativeApplication() sit.Application { appHost().Application.Native }
+
+fn currentWindow() Option<NearbyWindow> {
+    session.With(fn(state sessionState) Option<NearbyWindow> {
+        match state.window {
+            Some(window): .Some(window.Clone())
+            None: .None
+        }
+    })
+}
+
+/// Runs a work with the open window, when there is one.
+fn withWindow(work fn(NearbyWindow) void) void {
+    const window = currentWindow() else { return }
+    work(window)
+}
+
+/// Returns the transfers of this session, following the service from the first call.
+fn TransfersDefault() TransferStore {
+    const known = session.With(fn(state sessionState) Option<TransferStore> {
+        match state.transfers {
+            Some(store): .Some(store.Clone())
+            None: .None
+        }
+    })
+    match known {
+        Some(store): { return store }
+        None: {}
+    }
+    const made = NewTransferStore()
+    var pending Option<TransferStore> = .Some(made.Clone())
+    session.Edit(fn(&state sessionState) void capture(&pending) { state.transfers = replace pending with .None })
+    made
+}
+
+fn sameWindow(first sit.Window, second sit.Window) bool {
+    const one = first.Id()
+    const two = second.Id()
+    one.Slot == two.Slot && one.Generation == two.Generation
+}
+
+fn isNearbyWindow(window sit.Window) bool {
+    const shown = currentWindow() else { return false }
+    sameWindow(shown.Shell().Window, window)
+}
+
+fn forgetWindow(window sit.Window) void {
+    if !isNearbyWindow(window) { return }
+    session.Edit(fn(&state sessionState) void { state.window = .None })
+}
+
+fn makeWindow() NearbyWindow {
+    const window = NewNearbyWindow(appHost())
+    var pending Option<NearbyWindow> = .Some(window.Clone())
+    session.Edit(fn(&state sessionState) void capture(&pending) { state.window = replace pending with .None })
+    const native = window.Shell().Window
+    discard native.OnDestroy(fn() void capture(native) { forgetWindow(native) })
+    window.ShowWelcome()
+    window
+}
+
+fn ensureWindow() NearbyWindow {
+    match currentWindow() {
+        Some(window): window
+        None: makeWindow()
+    }
+}
+
+fn takeHeld() bool {
+    session.Edit(fn(&state sessionState) bool {
+        const was = state.held
+        state.held = false
+        was
+    })
+}
+
+fn takeIdle() u32 {
+    session.Edit(fn(&state sessionState) u32 {
+        const was = state.idle
+        state.idle = 0
+        was
+    })
+}
+
+/// Keeps a program started for the search alive for another half a minute.
+fn touch() void {
+    if !session.With(fn(state sessionState) bool { state.held }) { return }
+    const before = takeIdle()
+    if before != 0 { discard sit.RemoveSource(before) }
+    const timer = sit.AddTimeoutSeconds(sit.PriorityDefault(), 30, fn() bool {
+        discard takeIdle()
+        if takeHeld() { appHost().Release() }
+        false
+    })
+    session.Edit(fn(&state sessionState) void capture(timer) { state.idle = timer })
+}
+
+/// Shows the window with a device, a page, or both.
+fn PresentDevice(device String, page String) void {
+    if takeHeld() {
+        const before = takeIdle()
+        if before != 0 { discard sit.RemoveSource(before) }
+        session.Edit(fn(&state sessionState) void { state.serviceMode = false })
+        discard ensureWindow()
+        appHost().Release()
+    }
+    const window = ensureWindow()
+    window.Shell().Present()
+    if device != "" {
+        window.ShowDevice(device, true)
+        if page == "send-files" {
+            window.SendFiles(device)
+            return
+        }
+    }
+    if page != "" { window.OpenPage(page) }
+}
+
+fn takePending() texts.List {
+    session.Edit(fn(&state sessionState) texts.List {
+        var pending = texts.NewList()
+        pending.Append(text.Copy(state.pendingDevice))
+        pending.Append(text.Copy(state.pendingPage))
+        state.pendingDevice = ""
+        state.pendingPage = ""
+        pending
+    })
+}
+
+fn showRequested() void {
+    const waiting = session.With(fn(state sessionState) bool { state.serviceMode && state.pendingDevice == "" && state.pendingPage == "" })
+    if waiting { return }
+    const pending = takePending()
+    PresentDevice(pending.At(0), pending.At(1))
+}
+
+fn publishDock() void {
+    var signature = ""
+    var entries = col.NewVec<services.NearbyDevice>()
+    services.NearbyClientDefault().Devices().Each(fn(index i32, device services.NearbyDevice) void capture(&signature, &entries) {
+        discard index
+        if !device.Paired { return }
+        signature += device.Id + "|" + device.Name + "|" + if device.Usable() { "1;" } else { "0;" }
+        entries.Push(device.Clone())
+    })
+    const devices = entries
+    session.Edit(fn(&state sessionState) void capture(signature, devices) {
+        if signature == state.dockSignature { return }
+        state.dockSignature = text.Copy(signature)
+        const menu = replace state.dock with .None else { return }
+        var filled = menu
+        filled.Clear()
+        devices.Each(fn(index i32, device services.NearbyDevice) void capture(&filled) {
+            discard index
+            if device.Usable() && device.HasPlugin("share") {
+                filled.AddItem("send:" + device.Id, fill(tr("Send Files to %s"), device.Name), "document-send-symbolic")
+            } else {
+                filled.AddItem("device:" + device.Id, device.Name, device.IconName)
+            }
+        })
+        if devices.Len() > 0 { filled.Publish() } else { filled.Unpublish() }
+        state.dock = .Some(filled)
+    })
+}
+
+fn runDockEntry(id String) void {
+    if text.StartsWith(id, "send:") {
+        PresentDevice(texts.Slice(id, 5, text.ByteLen(id)), "send-files")
+        return
+    }
+    if text.StartsWith(id, "device:") {
+        PresentDevice(texts.Slice(id, 7, text.ByteLen(id)), "")
+        return
+    }
+    if id == "received" { PresentDevice("", "received") }
+}
+
+fn installMenus(host sinty.AppHost) void {
+    const application = host.Application
+    const file = sit.NewMenu()
+    file.AppendSection(.None, sinty.MenuOf([
+        sinty.NewMenuLine(tr("Send Files…"), "win.send-files"),
+        sinty.NewMenuLine(tr("Send Link…"), "win.send-link"),
+        sinty.NewMenuLine(tr("Pair a Device…"), "win.pair")
+    ]))
+    file.AppendSection(.None, sinty.MenuOf([
+        sinty.NewMenuLine(tr("Close Window"), "win.close"),
+        sinty.NewMenuLine(tr("Quit"), "app.quit")
+    ]))
+    const menu = sit.NewMenu()
+    menu.AppendSubmenu(tr("File"), file)
+    menu.AppendSubmenu(tr("Edit"), sinty.MenuOf([sinty.NewMenuLine(tr("Settings"), "app.settings")]))
+    menu.AppendSubmenu(tr("View"), sinty.MenuOf([
+        sinty.NewMenuLine(tr("Received Files"), "win.received"),
+        sinty.NewMenuLine(tr("Toggle Sidebar"), "win.toggle-sidebar")
+    ]))
+    application.SetMenubar(menu)
+    discard host.AddCommand("settings", fn() void { services.OpenNearbySettings() })
+    application.SetAccels("win.close", ["<Control>w"])
+    application.SetAccels("app.quit", ["<Control>q"])
+    application.SetAccels("win.send-files", ["<Control>o"])
+    application.SetAccels("win.send-link", ["<Control>l"])
+    application.SetAccels("win.received", ["<Control>j"])
+    application.SetAccels("win.back", ["<Alt>Left"])
+    application.SetAccels("app.settings", ["<Control>comma"])
+}
+
+struct nearbyApp implements sinty.AppState<nearbyApp> {
+    host sinty.AppHost
+    presenter Option<own sinty.Export>
+
+    fn Startup(&self, host sinty.AppHost) void {
+        if session.With(fn(state sessionState) bool { state.passed }) {
+            host.Quit()
+            return
+        }
+        const client = services.NearbyClientDefault()
+        client.Start()
+        discard TransfersDefault()
+        sinty.LoadCss(nearbyCss())
+        installMenus(host)
+        InstallIntents(host)
+        match host.Application.Bus() {
+            Some(bus): {
+                var menu Option<sinty.DockMenu> = .Some(sinty.NewDockMenu(bus, "dev.sinty.Nearby", host.Emitter(), dockCode()))
+                session.Edit(fn(&state sessionState) void capture(&menu) { state.dock = replace menu with .None })
+            }
+            None: {}
+        }
+        client.OnChanged(fn() void { publishDock() })
+        publishDock()
+        if session.With(fn(state sessionState) bool { state.serviceMode }) {
+            host.Hold()
+            session.Edit(fn(&state sessionState) void { state.held = true })
+            touch()
+        }
+    }
+
+    fn CommandLine(&self, arguments texts.List, directory String) Option<sinty.StartupRequest> {
+        discard arguments
+        discard directory
+        if session.With(fn(state sessionState) bool { state.passed }) { return .None }
+        const kind = if session.With(fn(state sessionState) bool { state.serviceMode && state.pendingDevice == "" && state.pendingPage == "" }) {
+            sinty.StartupRequestKind.Service
+        } else {
+            sinty.StartupRequestKind.Activate
+        }
+        .Some(sinty.NewStartupRequest(kind, texts.NewList(), ""))
+    }
+
+    fn BuildPlan(&self, $request sinty.StartupRequest) sinty.StartupPlan<nearbyApp> {
+        if sinty.IsServiceRequest(request) { return sinty.ServicePlan<nearbyApp>("nearby-1") }
+        sinty.SingleTaskPlan<nearbyApp>("nearby-1", "window", .Shell,
+            fn(&state nearbyApp, context sinty.StartupContext) Result<void, sinty.StartupError> {
+                discard state.host
+                showRequested()
+                match currentWindow() {
+                    Some(window): context.SetWindow(.Some(window.Shell().Window))
+                    None: {}
+                }
+                .Ok
+            })
+    }
+
+    fn HandleRequest(&self, $request sinty.StartupRequest) void {
+        discard request
+        showRequested()
+    }
+
+    fn HasSearch(self) bool { true }
+
+    fn Search(&self, call sinty.SearchCall) void { answerSearch(call) }
+
+    fn SaveModel(&self) sinty.Variant {
+        var model = sinty.NewVariantBuilder("a{sv}")
+        model.End()
+    }
+
+    fn RestoreModel(&self, model sinty.Variant) Result<void, sinty.MigrationError> {
+        discard model
+        .Ok
+    }
+
+    fn WindowKind(&self, window sit.Window) String { if isNearbyWindow(window) { "nearby" } else { "" } }
+
+    fn SaveWindow(&self, window sit.Window) sinty.Variant {
+        discard window
+        ensureWindow().SaveMigration()
+    }
+
+    fn RebuildWindow(&self, kind String, data sinty.Variant) Option<sit.Window> {
+        if kind != "nearby" { return .None }
+        withWindow(fn(window NearbyWindow) void { window.Shell().Destroy() })
+        const window = makeWindow()
+        window.RestoreMigration(data)
+        .Some(window.Shell().Window)
+    }
+
+    fn ReleaseWindow(&self, window sit.Window) void { forgetWindow(window) }
+
+    fn Message(&self, code u64, $item Option<sinty.EventItem>) void {
+        if code == clearHistoryCode() {
+            withWindow(fn(window NearbyWindow) void { window.ClearHistory() })
+            return
+        }
+        const found = item else { return }
+        if code == dockCode() {
+            runDockEntry(sinty.ItemText(found))
+            return
+        }
+        if code != presenterCode() { return }
+        const call = sinty.CallOf($found)
+        const device = call.Parameters.At(0).Text()
+        const page = call.Parameters.At(1).Text()
+        call.Invocation.ReturnEmpty()
+        PresentDevice(device, page)
+    }
+}
+
+/// Serves the window to later runs, or passes the request to the program that already serves it.
+fn claimWindow(host sinty.AppHost) Option<own sinty.Export> {
+    const bus = host.Application.Bus() else { return .None }
+    var held Option<own sinty.Export> = .None
+    match sinty.ExportCalls(bus, presenterPath(), presenterXml(), presenterInterface(), host.Emitter(), presenterCode()) {
+        Ok(made): { held = .Some($made) }
+        Err(problem): warn(problem)
+    }
+    const reply = bus.CallSync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "RequestName",
+        sinty.VariantTuple2(sinty.VariantText(uniqueName()), sinty.VariantUint32(4)), 5000) else fault {
+        warn(fault)
+        return held
+    }
+    const owned = reply.At(0).Uint32()
+    if owned == 1 || owned == 4 { return held }
+    if session.With(fn(state sessionState) bool { state.serviceMode }) {
+        session.Edit(fn(&state sessionState) void { state.passed = true })
+        return held
+    }
+    const device = session.With(fn(state sessionState) String { text.Copy(state.pendingDevice) })
+    const page = session.With(fn(state sessionState) String { text.Copy(state.pendingPage) })
+    match bus.CallSync(uniqueName(), presenterPath(), presenterInterface(), "Present", textPair(device, page), 5000) {
+        Ok(answer): {
+            discard answer
+            session.Edit(fn(&state sessionState) void { state.passed = true })
+        }
+        Err(problem): warn("cannot reach the running window: " + problem)
+    }
+    held
+}
+
+fn readOptions(args [String]) Option<i32> {
+    var options = sinty.NewAppOptions("singularity-nearby-app")
+    options.Add("device", "", tr("Show a paired device"), tr("ID"))
+    options.Add("page", "", tr("Open a page: pair, received, send-files, send-link, messages or notifications"), tr("PAGE"))
+    options.AddHidden("search-service")
+    match options.Settle(args) {
+        Some(status): { return .Some(status) }
+        None: {}
+    }
+    var given = texts.NewList()
+    var at usize = 0
+    while at < len(args) {
+        given.Append(text.Copy(args[at]))
+        at += 1
+    }
+    const parsed = options.Parse(given) else { return .Some(1) }
+    const device = parsed.Value("device") else { "" }
+    const page = parsed.Value("page") else { "" }
+    const waiting = parsed.Has("search-service")
+    session.Edit(fn(&state sessionState) void capture(device, page, waiting) {
+        state.pendingDevice = text.Copy(device)
+        state.pendingPage = text.Copy(page)
+        state.serviceMode = waiting
+    })
+    .None
+}
+
+fn main(args [String]) i32 {
+    i18n.SetLocale("singularity-nearby-app", i18n.ProgramLocaleDirectory())
+    match readOptions(args) {
+        Some(status): { return status }
+        None: {}
+    }
+    sinty.RunApp<nearbyApp>("dev.sinty.Nearby", "singularity-nearby-app", tr("Nearby"), false, args, fn(host sinty.AppHost) nearbyApp {
+        var pending Option<sinty.AppHost> = .Some(sinty.AppHost { Application = sinty.ApplicationHandle(host.Application) })
+        session.Edit(fn(&state sessionState) void capture(&pending) { state.host = replace pending with .None })
+        nearbyApp { host = sinty.AppHost { Application = sinty.ApplicationHandle(host.Application) } presenter = claimWindow(host) }
+    })
+}

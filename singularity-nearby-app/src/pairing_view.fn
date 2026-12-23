@@ -1,0 +1,387 @@
+package main
+
+import sinty
+import sinty.cells
+import sinty.collections as col
+import sinty.services
+import sit
+import std.text
+import texts
+
+struct pairingState {
+    device String
+    code String
+    pulsing bool
+    done u32
+    listed texts.List
+}
+
+struct pairingWidgets {
+    root sit.Box
+    stack sit.Stack
+    available sinty.PreferencesGroup
+    address sinty.EntryRow
+    icon sit.Image
+    iconBin sinty.MotionBin
+    title sit.Label
+    code sit.Box
+    hint sit.Label
+    decline sit.Button
+    accept sit.Button
+    cancel sit.Button
+    doneIcon sit.Image
+    doneBin sinty.MotionBin
+    doneTitle sit.Label
+}
+
+/// The page that finds devices and pairs with one.
+struct PairingView {
+    w pairingWidgets
+    state cells.Cell<pairingState>
+
+    fn Clone(self) PairingView { PairingView { w = self.w state = self.state.Clone() } }
+
+    fn device(self) String { cells.Read<pairingState, String>(self.state, fn(state pairingState) String { text.Copy(state.device) }) }
+
+    fn shownCode(self) String { cells.Read<pairingState, String>(self.state, fn(state pairingState) String { text.Copy(state.code) }) }
+
+    fn pulsing(self) bool { cells.Read<pairingState, bool>(self.state, fn(state pairingState) bool { state.pulsing }) }
+
+    fn setPulsing(self, pulsing bool) void { self.state.Edit(fn(&state pairingState) void capture(pulsing) { state.pulsing = pulsing }) }
+
+    fn page(self) String { self.w.stack.GetVisibleChildName() }
+
+    fn connectAddress(self) void {
+        const address = texts.TrimSpace(self.w.address.Text())
+        if address == "" { return }
+        simply("ConnectAddress", oneText(address))
+        self.w.address.SetText("")
+    }
+
+    /// Lists the devices nearby that are not paired.
+    fn ShowList(self) void {
+        self.state.Edit(fn(&state pairingState) void { state.device = "" })
+        self.w.stack.SetVisibleChildName("list")
+        simply("Refresh", sinty.VariantTuple0())
+        self.sync()
+    }
+
+    /// Shows the pairing of a device.
+    fn ShowDevice(self, id String) void {
+        self.state.Edit(fn(&state pairingState) void capture(id) {
+            state.device = text.Copy(id)
+            state.code = ""
+        })
+        self.sync()
+    }
+
+    fn sync(self) void {
+        if !self.w.root.IsAlive() { return }
+        const wanted = self.device()
+        if wanted == "" {
+            self.syncList()
+            return
+        }
+        const device = services.NearbyClientDefault().Find(wanted) else {
+            if self.page() != "done" { self.ShowList() }
+            return
+        }
+        if device.Paired {
+            const page = self.page()
+            if page == "code" {
+                self.celebrate(device)
+                return
+            }
+            if page != "done" { showPaired(device.Id) }
+            return
+        }
+        if device.PairState == "none" && self.page() == "code" && self.shownCode() != "" {
+            self.ShowList()
+            return
+        }
+        self.w.icon.SetFromIconName(DeviceIcon(device.DeviceType))
+        const incoming = device.PairState == "incoming"
+        const requested = device.PairState == "requested"
+        self.w.decline.SetVisible(incoming)
+        self.w.accept.SetVisible(incoming || (!requested && device.Reachable))
+        self.w.accept.SetLabel(if incoming { tr("Pair") } else { tr("Request Pairing") })
+        self.w.cancel.SetVisible(requested)
+        self.w.title.SetLabel(pairingTitle(device))
+        self.w.hint.SetLabel(pairingHint(device))
+        self.setCode(device.Verification)
+        self.w.stack.SetVisibleChildName("code")
+        self.startPulse()
+    }
+
+    fn acceptPair(self) void {
+        const device = services.NearbyClientDefault().Find(self.device()) else { return }
+        simply(if device.PairState == "incoming" { "AcceptPair" } else { "RequestPair" }, oneText(device.Id))
+    }
+
+    fn setCode(self, code String) void {
+        if code == self.shownCode() { return }
+        self.state.Edit(fn(&state pairingState) void capture(code) { state.code = text.Copy(code) })
+        clearBox(self.w.code)
+        self.w.code.SetVisible(code != "")
+        if code == "" { return }
+        const written = PairingCode(code)
+        var places = col.NewVec<sit.WidgetRef>()
+        var at u64 = 0
+        while at < text.ByteLen(written) {
+            const rune = texts.RuneAt(written, at)
+            const letter = texts.Slice(written, at, at + rune.Width)
+            at += rune.Width
+            if letter == " " {
+                const gap = sit.NewBox(.Horizontal, 0)
+                gap.SetSizeRequest(10, -1)
+                self.w.code.Append(gap)
+                continue
+            }
+            const place = sit.NewLabel(letter)
+            place.AddCssClass("nearby-code-cell")
+            place.AddCssClass("numeric")
+            const bin = sinty.NewMotionBin(place).Widget
+            self.w.code.Append(bin)
+            places.Push(bin.AsWidget())
+        }
+        sit.UpdateAccessibleText(self.w.code, .Label, fill(tr("Code %s"), written))
+        discard sinty.Cascade(places, .FadeSlide, sinty.StaggerStep(), sinty.StaggerCap())
+    }
+
+    fn startPulse(self) void {
+        if self.pulsing() || sinty.MotionReduced() { return }
+        self.setPulsing(true)
+        self.pulse(true)
+    }
+
+    fn pulse(self, grow bool) void {
+        if !self.w.root.IsAlive() { return }
+        if !self.pulsing() || self.page() != "code" || !self.w.root.GetMapped() {
+            self.setPulsing(false)
+            self.w.iconBin.SetScale(1.0)
+            return
+        }
+        const panel = self.Clone()
+        sinty.Tween<sinty.MotionBin>(self.w.iconBin, "scale", if grow { 1.06 } else { 1.0 }, sinty.DurationMs(.Scene), .Standard)
+            .OnDone(fn() void capture($panel, grow) { panel.pulse(!grow) })
+    }
+
+    fn celebrate(self, device services.NearbyDevice) void {
+        self.setPulsing(false)
+        self.w.iconBin.SetScale(1.0)
+        self.w.doneIcon.SetFromIconName(DeviceIcon(device.DeviceType))
+        self.w.doneTitle.SetLabel(fill(tr("Paired with %s"), device.Name))
+        self.w.stack.SetVisibleChildName("done")
+        discard sinty.Reveal(self.w.doneBin.Widget, .ScaleFade, 0)
+        const before = cells.Read<pairingState, u32>(self.state, fn(state pairingState) u32 { state.done })
+        if before != 0 { discard sit.RemoveSource(before) }
+        const panel = self.Clone()
+        const id = text.Copy(device.Id)
+        const timer = sit.AddTimeout(sit.PriorityDefault(), 1200, fn() bool capture($panel, $id) {
+            panel.state.Edit(fn(&state pairingState) void { state.done = 0 })
+            showPaired(id)
+            false
+        })
+        self.state.Edit(fn(&state pairingState) void capture(timer) { state.done = timer })
+    }
+
+    fn syncList(self) void {
+        const group = self.w.available
+        group.Clear()
+        const listed = cells.Read<pairingState, texts.List>(self.state, fn(state pairingState) texts.List { state.listed.Copy() })
+        var now = texts.NewList()
+        var fresh = col.NewVec<sit.WidgetRef>()
+        services.NearbyClientDefault().Devices().Each(fn(index i32, device services.NearbyDevice) void capture(group, listed, &now, &fresh) {
+            discard index
+            if device.Paired || !device.Reachable { return }
+            const row = availableRow(device)
+            group.AddRow(row.Row)
+            if !listed.Contains(device.Id) { fresh.Push(row.AsWidget()) }
+            now.Append(text.Copy(device.Id))
+        })
+        if now.Len() == 0 {
+            const row = sinty.NewActionRow(tr("Looking for Devices…"), tr("Keep KDE Connect open on the phone."))
+            const spinner = sit.NewSpinner()
+            spinner.SetSpinning(true)
+            spinner.SetValign(.Center)
+            row.AddSuffix(spinner)
+            group.AddRow(row.Row)
+        }
+        self.state.Edit(fn(&state pairingState) void capture(now) { state.listed = now.Copy() })
+        if fresh.Len() > 0 { discard sinty.Cascade(fresh, .Fade, sinty.StaggerStep(), sinty.StaggerCap()) }
+    }
+}
+
+fn showPaired(id String) void { withWindow(fn(window NearbyWindow) void capture(id) { window.ShowDevice(id, true) }) }
+
+fn pairingTitle(device services.NearbyDevice) String {
+    if device.PairState == "incoming" { return fill(tr("%s Wants to Pair"), device.Name) }
+    if device.PairState == "requested" { fill(tr("Pairing with %s"), device.Name) } else { text.Copy(device.Name) }
+}
+
+fn pairingHint(device services.NearbyDevice) String {
+    if device.PairState == "incoming" {
+        if device.DeviceType == "phone" || device.DeviceType == "tablet" {
+            return fill(tr("Pair only if %s shows the same code."), device.Name)
+        }
+        return fill(tr("Pair only if %s shows the same code. Computers pair as equals: they can send each other files and messages. Clipboard, notifications and media control stay off until you turn them on."), device.Name)
+    }
+    if device.PairState == "requested" { return fill(tr("Accept on %s if it shows the same code."), device.Name) }
+    if device.Reachable {
+        fill(tr("Ask %s to pair. Both devices will show a code to compare."), device.Name)
+    } else {
+        fill(tr("%s is not nearby. Open KDE Connect on it."), device.Name)
+    }
+}
+
+fn availableRow(device services.NearbyDevice) sinty.ActionRow {
+    const row = sinty.NewActionRow(device.Name, device.StatusText())
+    row.SetIconName(device.IconName)
+    const pair = sit.NewButtonWithLabel(if device.PairState == "incoming" { tr("Review") } else { tr("Pair") })
+    pair.SetValign(.Center)
+    pair.AddCssClass("suggested-action")
+    const id = text.Copy(device.Id)
+    discard pair.OnClicked(fn() void capture($id) {
+        withWindow(fn(window NearbyWindow) void capture(id) { window.ShowPairing(id) })
+        const chosen = services.NearbyClientDefault().Find(id) else { return }
+        if chosen.PairState == "none" { simply("RequestPair", oneText(id)) }
+    })
+    row.AddSuffix(pair)
+    row
+}
+
+fn wrappedLabel(content String, style String) sit.Label {
+    const label = sit.NewLabel(content)
+    label.AddCssClass(style)
+    label.SetWrap(true)
+    label.SetJustify(.Center)
+    label
+}
+
+fn pairingButton(label String) sit.Button {
+    const button = sit.NewButtonWithLabel(label)
+    button.AddCssClass("pill")
+    button.SetSizeRequest(120, -1)
+    button
+}
+
+fn pairingList(available sinty.PreferencesGroup, address sinty.EntryRow, connect sit.Button) sit.ScrolledWindow {
+    const page = sit.NewBox(.Vertical, 18)
+    page.AddCssClass("nearby-page")
+    sinty.ApplyTitlebarInset(page)
+    const header = sit.NewBox(.Vertical, 6)
+    const icon = sit.NewImageFromIconName("dev.sinty.Nearby")
+    icon.SetPixelSize(72)
+    header.Append(icon)
+    const title = sit.NewLabel(tr("Pair a Device"))
+    title.AddCssClass("title-2")
+    header.Append(title)
+    header.Append(wrappedLabel(tr("Open KDE Connect on the phone, or GSConnect on another computer, on the same network. Then pick it below."), "dim-label"))
+    page.Append(header)
+    page.Append(available.Root)
+    const group = sinty.NewDescribedPreferencesGroup(tr("Add by Address"), tr("For a device the network hides from discovery."))
+    connect.SetValign(.Center)
+    address.AddSuffix(connect)
+    group.AddRow(address.Row)
+    page.Append(group.Root)
+    const getApp = sit.NewButtonWithLabel(tr("Get KDE Connect for Your Phone"))
+    getApp.AddCssClass("pill")
+    getApp.SetHalign(.Center)
+    discard getApp.OnClicked(fn() void { launchUri("https://kdeconnect.kde.org/download.html") })
+    page.Append(getApp)
+    scrolledPage(page, 620)
+}
+
+fn pairingCodePage(w pairingWidgets) sit.ScrolledWindow {
+    const page = sit.NewBox(.Vertical, 18)
+    page.AddCssClass("nearby-page")
+    page.SetValign(.Center)
+    w.icon.SetPixelSize(96)
+    w.iconBin.Widget.SetHalign(.Center)
+    page.Append(w.iconBin.Widget)
+    page.Append(w.title)
+    w.code.SetHalign(.Center)
+    w.code.AddCssClass("nearby-code")
+    page.Append(w.code)
+    w.hint.SetMaxWidthChars(44)
+    page.Append(w.hint)
+    const buttons = sit.NewBox(.Horizontal, 12)
+    buttons.SetHalign(.Center)
+    buttons.SetMarginTop(6)
+    buttons.Append(w.decline)
+    buttons.Append(w.cancel)
+    w.accept.AddCssClass("suggested-action")
+    buttons.Append(w.accept)
+    page.Append(buttons)
+    scrolledPage(page, 620)
+}
+
+fn pairingDonePage(bin sinty.MotionBin, title sit.Label) sit.ScrolledWindow {
+    const page = sit.NewBox(.Vertical, 14)
+    page.AddCssClass("nearby-page")
+    page.SetValign(.Center)
+    bin.Widget.SetHalign(.Center)
+    page.Append(bin.Widget)
+    page.Append(title)
+    scrolledPage(page, 620)
+}
+
+fn checkedIcon(icon sit.Image) sit.Overlay {
+    icon.SetPixelSize(96)
+    const overlay = sit.NewOverlay()
+    overlay.SetChild(icon)
+    const check = sit.NewImageFromIconName("object-select-symbolic")
+    check.SetPixelSize(22)
+    check.AddCssClass("nearby-check")
+    check.SetHalign(.End)
+    check.SetValign(.End)
+    overlay.AddOverlay(check)
+    overlay
+}
+
+/// Makes the page that finds devices and pairs with one.
+fn NewPairingView() PairingView {
+    const root = sit.NewBox(.Vertical, 0)
+    const stack = sit.NewStack()
+    stack.SetTransitionType(.Crossfade)
+    stack.SetVexpand(true)
+    const icon = sit.NewImageFromIconName("phone")
+    const doneIcon = sit.NewImageFromIconName("phone")
+    const w = pairingWidgets {
+        root = root stack = stack
+        available = sinty.NewDescribedPreferencesGroup(tr("Available Devices"), tr("Pair only with devices you know."))
+        address = sinty.NewEntryRow(tr("IP Address or Host Name"), "")
+        icon = icon iconBin = sinty.NewMotionBin(icon) title = wrappedLabel("", "title-2") code = sit.NewBox(.Horizontal, 6)
+        hint = wrappedLabel("", "dim-label") decline = pairingButton(tr("Decline")) accept = pairingButton(tr("Pair"))
+        cancel = pairingButton(tr("Cancel")) doneIcon = doneIcon doneBin = sinty.NewMotionBin(checkedIcon(doneIcon))
+        doneTitle = wrappedLabel("", "title-2")
+    }
+    const connect = sit.NewButtonWithLabel(tr("Connect"))
+    discard stack.AddNamed(pairingList(w.available, w.address, connect), "list")
+    discard stack.AddNamed(pairingCodePage(w), "code")
+    discard stack.AddNamed(pairingDonePage(w.doneBin, w.doneTitle), "done")
+    root.Append(stack)
+    const panel = PairingView {
+        w = w
+        state = cells.NewCell<pairingState>(pairingState { device = "" code = "" pulsing = false done = 0 listed = texts.NewList() })
+    }
+    connectPairing(panel, connect)
+    panel
+}
+
+fn connectPairing(panel PairingView, connect sit.Button) void {
+    const clicked = panel.Clone()
+    discard connect.OnClicked(fn() void capture($clicked) { clicked.connectAddress() })
+    const entered = panel.Clone()
+    panel.w.address.OnEntryActivated(fn() void capture($entered) { entered.connectAddress() })
+    const declined = panel.Clone()
+    discard panel.w.decline.OnClicked(fn() void capture($declined) { simply("RejectPair", oneText(declined.device())) })
+    const cancelled = panel.Clone()
+    discard panel.w.cancel.OnClicked(fn() void capture($cancelled) { simply("RejectPair", oneText(cancelled.device())) })
+    const accepted = panel.Clone()
+    discard panel.w.accept.OnClicked(fn() void capture($accepted) { accepted.acceptPair() })
+    const changed = panel.Clone()
+    services.NearbyClientDefault().OnChanged(fn() void capture($changed) { changed.sync() })
+    const hidden = panel.Clone()
+    discard panel.w.root.OnUnmap(fn() void capture($hidden) { hidden.setPulsing(false) })
+}

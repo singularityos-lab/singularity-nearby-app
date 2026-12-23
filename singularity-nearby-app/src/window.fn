@@ -1,0 +1,611 @@
+package main
+
+import sinty
+import sinty.cells
+import sinty.collections as col
+import sinty.services
+import sit
+import std.format
+import std.text
+import texts
+
+struct windowState {
+    selected String
+    pendingShow String
+    pendingPage String
+    signature String
+    history texts.List
+    rows col.Map<sinty.SidebarRow>
+}
+
+struct windowWidgets {
+    shell sinty.AppWindow
+    sidebar sinty.AppSidebar
+    stack sit.Stack
+    back sit.Button
+    newMessage sit.Button
+    folder sit.Button
+    clear sit.Button
+}
+
+struct windowViews {
+    device DeviceView
+    messages MessagesView
+    notifications NotificationsView
+    received ReceivedView
+    pairing PairingView
+    screen ScreenView
+
+    fn Clone(self) windowViews {
+        windowViews {
+            device = self.device.Clone() messages = self.messages.Clone() notifications = self.notifications.Clone()
+            received = self.received.Clone() pairing = self.pairing.Clone() screen = self.screen.Clone()
+        }
+    }
+}
+
+/// The window of the application.
+struct NearbyWindow {
+    w windowWidgets
+    views windowViews
+    state cells.Cell<windowState>
+
+    fn Clone(self) NearbyWindow { NearbyWindow { w = self.w views = self.views.Clone() state = self.state.Clone() } }
+
+    fn Shell(self) sinty.AppWindow { self.w.shell }
+
+    fn page(self) String { self.w.stack.GetVisibleChildName() }
+
+    fn selected(self) String { cells.Read<windowState, String>(self.state, fn(state windowState) String { text.Copy(state.selected) }) }
+
+    fn selectId(self, id String) void { self.state.Edit(fn(&state windowState) void capture(id) { state.selected = text.Copy(id) }) }
+
+    fn pendingShow(self) String { cells.Read<windowState, String>(self.state, fn(state windowState) String { text.Copy(state.pendingShow) }) }
+
+    fn setPending(self, show String, page String) void {
+        self.state.Edit(fn(&state windowState) void capture(show, page) {
+            state.pendingShow = text.Copy(show)
+            state.pendingPage = text.Copy(page)
+        })
+    }
+
+    fn historyLen(self) i32 { cells.Read<windowState, i32>(self.state, fn(state windowState) i32 { state.history.Len() }) }
+
+    fn updateBubbles(self) void {
+        if !self.w.stack.IsAlive() { return }
+        const page = self.page()
+        self.w.back.SetVisible(page == "messages" || page == "notifications" || ((page == "pairing" || page == "screen") && self.historyLen() > 0))
+        self.w.newMessage.SetVisible(page == "messages")
+        self.w.folder.SetVisible(page == "received")
+        self.w.clear.SetVisible(page == "received" && self.views.received.Count() > 0)
+    }
+
+    fn ClearHistory(self) void { self.views.received.ClearHistory() }
+
+    fn goBack(self) void {
+        const page = self.page()
+        const selected = self.selected()
+        if (page == "messages" || page == "notifications") && selected != "" {
+            self.ShowDevice(selected, true)
+            return
+        }
+        const previous = cells.Change<windowState, String>(self.state, fn(&state windowState) String {
+            const last = state.history.Len() - 1
+            if last < 0 { return "" }
+            const key = state.history.At(last)
+            state.history = state.history.WithoutAt(last)
+            key
+        })
+        if text.StartsWith(previous, "device:") {
+            self.ShowDevice(texts.Slice(previous, 7, text.ByteLen(previous)), false)
+            return
+        }
+        if text.StartsWith(previous, "screen:") {
+            self.ShowScreen(texts.Slice(previous, 7, text.ByteLen(previous)), false)
+            return
+        }
+        if previous == "received" {
+            self.ShowReceived(false)
+            return
+        }
+        self.ShowWelcome()
+    }
+
+    fn remember(self) void {
+        const page = self.page()
+        const key = if page == "device" || page == "screen" { page + ":" + self.selected() } else { text.Copy(page) }
+        if key == "welcome" || key == "pairing" || key == "" { return }
+        self.state.Edit(fn(&state windowState) void capture(key) {
+            const last = state.history.Len() - 1
+            if last >= 0 && state.history.At(last) == key { return }
+            state.history.Append(text.Copy(key))
+            while state.history.Len() > 12 { state.history = state.history.WithoutAt(0) }
+        })
+    }
+
+    fn setPage(self, name String) void {
+        self.w.stack.SetVisibleChildName(name)
+        self.highlight()
+    }
+
+    fn ShowWelcome(self) void {
+        self.selectId("")
+        self.setPage(if services.NearbyClientDefault().Available() { "welcome" } else { "unavailable" })
+    }
+
+    /// Shows a device: its page, its pairing, or the files to send to one that needs no pairing.
+    fn ShowDevice(self, id String, push bool) void {
+        const client = services.NearbyClientDefault()
+        const device = client.Find(id) else {
+            if client.Devices().Len() == 0 { self.setPending(id, self.pendingPage()) }
+            self.ShowWelcome()
+            return
+        }
+        self.setPending("", self.pendingPage())
+        if !device.Paired && !device.Pairable() {
+            self.chooseAndSend(id)
+            return
+        }
+        if !device.Paired {
+            self.ShowPairing(id)
+            return
+        }
+        if push && self.page() != "device" { self.remember() }
+        self.selectId(id)
+        self.views.device.ShowDevice(id)
+        self.setPage("device")
+    }
+
+    fn pendingPage(self) String { cells.Read<windowState, String>(self.state, fn(state windowState) String { text.Copy(state.pendingPage) }) }
+
+    fn ShowScreen(self, id String, push bool) void {
+        if push && self.page() != "screen" { self.remember() }
+        self.selectId(id)
+        self.views.screen.ShowScreen(id)
+        self.setPage("screen")
+    }
+
+    fn ShowMessages(self, id String) void {
+        self.selectId(id)
+        self.views.messages.ShowDevice(id)
+        self.setPage("messages")
+    }
+
+    fn ShowNotifications(self, id String) void {
+        self.selectId(id)
+        self.views.notifications.ShowDevice(id)
+        self.setPage("notifications")
+    }
+
+    fn ShowReceived(self, push bool) void {
+        if push { self.remember() }
+        self.selectId("")
+        self.views.received.Fill()
+        self.setPage("received")
+    }
+
+    /// Shows the pairing of a device, or the list of devices without one.
+    fn ShowPairing(self, id String) void {
+        self.remember()
+        self.selectId(id)
+        if id == "" { self.views.pairing.ShowList() } else { self.views.pairing.ShowDevice(id) }
+        self.setPage("pairing")
+    }
+
+    /// Returns the page, the device and the way back, to open the window on another device.
+    fn SaveMigration(self) sinty.Variant {
+        const page = self.page()
+        var saved = sinty.NewVariantBuilder("a{sv}")
+        saved.AddEntry("page", sinty.VariantText(page))
+        saved.AddEntry("selected", sinty.VariantText(self.selected()))
+        const history = cells.Read<windowState, texts.List>(self.state, fn(state windowState) texts.List { state.history.Copy() })
+        saved.AddEntry("history", sinty.VariantStrings(history))
+        saved.AddEntry("sidebar", sinty.VariantBool(self.w.shell.SidebarVisible()))
+        if page == "messages" { saved.AddEntry("thread", self.views.messages.SaveState()) }
+        saved.End()
+    }
+
+    /// Puts back what SaveMigration kept.
+    fn RestoreMigration(self, data sinty.Variant) void {
+        const page = data.LookupText("page", "welcome")
+        const id = data.LookupText("selected", "")
+        if page == "device" { self.ShowDevice(id, false) }
+        if page == "messages" || page == "notifications" {
+            self.ShowDevice(id, false)
+            self.OpenPage(page)
+        }
+        if page == "received" { self.ShowReceived(false) }
+        if page == "pairing" { self.ShowPairing(id) }
+        match data.Lookup("thread") {
+            Some(thread): { if thread.Is("(xsb)") && self.page() == "messages" { self.views.messages.RestoreState(thread) } }
+            None: {}
+        }
+        match data.Lookup("history") {
+            Some(saved): {
+                if saved.Is("as") {
+                    const history = saved.Strings()
+                    self.state.Edit(fn(&state windowState) void capture(history) { state.history = history.Copy() })
+                    self.updateBubbles()
+                }
+            }
+            None: {}
+        }
+        match data.Lookup("sidebar") {
+            Some(shown): { if shown.Is("b") { self.w.shell.SetSidebarVisible(shown.Bool()) } }
+            None: {}
+        }
+    }
+
+    /// Opens a page named on the command line or by another program.
+    fn OpenPage(self, page String) void {
+        const talks = page == "messages" || page == "notifications"
+        const waiting = self.pendingShow()
+        if waiting != "" && talks {
+            self.setPending(waiting, page)
+            return
+        }
+        const selected = self.selected()
+        if page == "pair" { self.ShowPairing("") }
+        if page == "received" { self.ShowReceived(true) }
+        if page == "send-files" { self.SendFiles("") }
+        if page == "send-link" { SendLink("") }
+        if page == "messages" && selected != "" { self.ShowMessages(selected) }
+        if page == "notifications" && selected != "" { self.ShowNotifications(selected) }
+    }
+
+    /// Asks for files and sends them to a device; without one the device is asked first.
+    fn SendFiles(self, device String) void {
+        if device != "" {
+            self.chooseAndSend(device)
+            return
+        }
+        const window = self.Clone()
+        PickDevice(tr("Send Files"), fn(id String) void capture($window) { window.chooseAndSend(id) })
+    }
+
+    fn chooseAndSend(self, id String) void {
+        const dialog = sit.NewFileDialog()
+        dialog.SetTitle(tr("Send Files"))
+        match services.NearbyClientDefault().Find(id) {
+            Some(device): dialog.SetTitle(fill(tr("Send Files to %s"), device.Name))
+            None: {}
+        }
+        dialog.SetAcceptLabel(tr("Send"))
+        const window = self.Clone()
+        const target = text.Copy(id)
+        dialog.OpenMultipleAsync(.Some(self.w.shell.Window), .None,
+            fn(chooser sit.FileDialog, $answer sit.FileDialogResult) void capture($window, $target) {
+                const answered = chooser.OpenMultipleFinish($answer) else { return }
+                var chosen = answered
+                var files = texts.NewList()
+                while true {
+                    const file = chosen.PopFront() else { break }
+                    files.Append($file)
+                }
+                if files.Len() > 0 { window.SendTo(target, files) }
+            })
+    }
+
+    /// Sends files to a device and shows its page.
+    fn SendTo(self, id String, files texts.List) void {
+        const client = services.NearbyClientDefault()
+        const shell = self.w.shell
+        client.ShareFiles(id, files, fn(transfer String, problem String) void capture(shell) {
+            if transfer == "" && problem != "" && shell.Window.IsAlive() { shell.AddToast(sinty.NewToast(problem)) }
+        })
+        match client.Find(id) {
+            Some(device): {
+                if !device.Paired {
+                    shell.AddToast(sinty.NewToast(fill(tr("Sending to %s"), device.Name)))
+                    return
+                }
+            }
+            None: {}
+        }
+        if self.page() != "device" || self.selected() != id { self.ShowDevice(id, true) }
+    }
+
+    fn confirmUnpair(self, id String) void {
+        const device = services.NearbyClientDefault().Find(id) else { return }
+        const dialog = sinty.NewApplicationConfirmDialog(nativeApplication(), fill(tr("Unpair %s?"), device.Name), DeviceIcon(device.DeviceType),
+            tr("Stops sharing files, clipboard and notifications until paired again."), tr("Unpair"), .Destructive)
+        const window = self.Clone()
+        const target = text.Copy(id)
+        dialog.OnResponse(fn(response sinty.ConfirmResponse) void capture($window, $target) {
+            if response != .Primary { return }
+            simply("Unpair", oneText(target))
+            window.state.Edit(fn(&state windowState) void { state.history = texts.NewList() })
+            window.ShowWelcome()
+        })
+        dialog.Present()
+    }
+
+    fn sync(self) void {
+        if !self.w.stack.IsAlive() { return }
+        const client = services.NearbyClientDefault()
+        const available = client.Available()
+        var mine = col.NewVec<services.NearbyDevice>()
+        var others = col.NewVec<services.NearbyDevice>()
+        client.Devices().Each(fn(index i32, device services.NearbyDevice) void capture(&mine, &others) {
+            discard index
+            if device.Paired {
+                mine.Push(device.Clone())
+                return
+            }
+            if device.Reachable { others.Push(device.Clone()) }
+        })
+        const signature = sidebarSignature(mine, others, available)
+        const same = cells.Change<windowState, bool>(self.state, fn(&state windowState) bool capture(signature) {
+            const known = state.signature == signature
+            state.signature = text.Copy(signature)
+            known
+        })
+        if !same { self.rebuildSidebar(mine, others) }
+        const page = self.page()
+        if !available {
+            if page != "screen" { self.setPage("unavailable") }
+            return
+        }
+        if page == "unavailable" { self.ShowWelcome() }
+        const waiting = self.pendingShow()
+        if waiting != "" && client.Find(waiting).IsSome() {
+            const then = self.pendingPage()
+            self.setPending("", "")
+            self.ShowDevice(waiting, true)
+            if then != "" { self.OpenPage(then) }
+            return
+        }
+        const selected = self.selected()
+        if (page == "device" || page == "messages" || page == "notifications") && selected != "" {
+            const paired = match client.Find(selected) {
+                Some(device): device.Paired
+                None: false
+            }
+            if !paired { self.ShowWelcome() }
+        }
+        self.highlight()
+    }
+
+    fn keepRow(self, key String, row sinty.SidebarRow) void {
+        self.state.Edit(fn(&state windowState) void capture(key, row) { state.rows.Set(key, row) })
+        self.w.sidebar.Content.Append(row.Button)
+    }
+
+    fn addDeviceRow(self, device services.NearbyDevice) void {
+        const row = sinty.NewSidebarRow(if device.IsComputer() { "avatar-default-symbolic" } else { text.Copy(device.IconName) }, device.Name)
+        if !device.Reachable {
+            row.AddSuffix(rowHint(tr("Away")))
+            row.Button.AddCssClass("nearby-away")
+        }
+        if device.Reachable && device.Battery >= 0 { row.AddSuffix(rowHint(BatteryText(device.Battery, false))) }
+        if device.NotificationCount > 0 {
+            const badge = sit.NewLabel(format.I32(device.NotificationCount))
+            badge.AddCssClass("nearby-badge")
+            row.AddSuffix(badge)
+        }
+        const window = self.Clone()
+        const opened = text.Copy(device.Id)
+        discard row.Button.OnClicked(fn() void capture($window, $opened) { window.ShowDevice(opened, true) })
+        const receiver = self.Clone()
+        const dropped = text.Copy(device.Id)
+        AttachDrop(row.Button, fn(files texts.List) void capture($receiver, $dropped) {
+            const target = services.NearbyClientDefault().Find(dropped) else { return }
+            if target.Usable() { receiver.SendTo(dropped, files) }
+        }, .None)
+        self.keepRow("device:" + device.Id, row)
+    }
+
+    fn addSection(self, title String, devices col.Vec<services.NearbyDevice>) void {
+        if devices.Len() == 0 { return }
+        self.w.sidebar.Content.Append(sinty.NewSidebarSectionLabel(title))
+        const window = self.Clone()
+        devices.Each(fn(index i32, device services.NearbyDevice) void capture($window) {
+            discard index
+            window.addDeviceRow(device)
+        })
+    }
+
+    fn addOtherRow(self, device services.NearbyDevice) void {
+        const row = sinty.NewSidebarRow(device.IconName, device.Name)
+        if !device.Pairable() { row.AddSuffix(rowHint(device.ProtocolName())) }
+        const window = self.Clone()
+        const id = text.Copy(device.Id)
+        discard row.Button.OnClicked(fn() void capture($window, $id) { window.ShowDevice(id, true) })
+        self.keepRow("pair:" + device.Id, row)
+    }
+
+    fn addScreenRow(self, target services.ScreenTarget) void {
+        const row = sinty.NewSidebarRow(target.IconName, target.Name)
+        if services.ScreenTargetsDefault().IsShowing(target) { row.AddSuffix(rowHint(tr("Showing"))) }
+        const window = self.Clone()
+        const id = text.Copy(target.Id)
+        discard row.Button.OnClicked(fn() void capture($window, $id) { window.ShowScreen(id, true) })
+        self.keepRow("screen:" + target.Id, row)
+    }
+
+    fn rebuildSidebar(self, mine col.Vec<services.NearbyDevice>, others col.Vec<services.NearbyDevice>) void {
+        const box = self.w.sidebar.Content
+        clearBox(box)
+        self.state.Edit(fn(&state windowState) void { state.rows.Clear() })
+        var devices = col.NewVec<services.NearbyDevice>()
+        var people = col.NewVec<services.NearbyDevice>()
+        mine.Each(fn(index i32, device services.NearbyDevice) void capture(&devices, &people) {
+            discard index
+            if device.IsComputer() { people.Push(device.Clone()) } else { devices.Push(device.Clone()) }
+        })
+        self.addSection(tr("My Devices"), devices)
+        self.addSection(tr("People"), people)
+        if others.Len() > 0 { box.Append(sinty.NewSidebarSectionLabel(tr("Nearby"))) }
+        const window = self.Clone()
+        others.Each(fn(index i32, device services.NearbyDevice) void capture(window) {
+            discard index
+            window.addOtherRow(device)
+        })
+        const screens = networkScreens()
+        if screens.Len() > 0 { box.Append(sinty.NewSidebarSectionLabel(tr("Screens"))) }
+        screens.Each(fn(index i32, target services.ScreenTarget) void capture(window) {
+            discard index
+            window.addScreenRow(target)
+        })
+        box.Append(sinty.NewSidebarSectionLabel(tr("This Computer")))
+        const received = sinty.NewSidebarRow("folder-download-symbolic", tr("Received Files"))
+        const receiving = self.Clone()
+        discard received.Button.OnClicked(fn() void capture($receiving) { receiving.ShowReceived(true) })
+        self.keepRow("received", received)
+        const pair = sinty.NewSidebarRow("list-add-symbolic", tr("Pair a Device"))
+        const pairing = self.Clone()
+        discard pair.Button.OnClicked(fn() void capture($pairing) { pairing.ShowPairing("") })
+        self.keepRow("pairing", pair)
+        const settings = sinty.NewSidebarRow("emblem-system-symbolic", tr("Nearby Settings"))
+        discard settings.Button.OnClicked(fn() void { services.OpenNearbySettings() })
+        box.Append(settings.Button)
+        self.highlight()
+    }
+
+    fn highlightedKey(self) String {
+        const page = self.page()
+        const selected = self.selected()
+        if page == "device" || page == "messages" || page == "notifications" { return "device:" + selected }
+        if page == "received" { return "received" }
+        if page == "screen" { return "screen:" + selected }
+        if page != "pairing" { return "" }
+        if selected != "" { "pair:" + selected } else { "pairing" }
+    }
+
+    fn highlight(self) void {
+        const key = self.highlightedKey()
+        self.state.With(fn(state windowState) void capture(key) {
+            state.rows.Each(fn(name String, row sinty.SidebarRow) void capture(key) { row.SetActive(name == key) })
+        })
+    }
+
+    fn deviceOnPage(self) String { if self.page() == "device" { self.selected() } else { "" } }
+}
+
+fn rowHint(content String) sit.Label {
+    const hint = sit.NewLabel(content)
+    hint.AddCssClass("dim-label")
+    hint.AddCssClass("caption")
+    hint
+}
+
+fn networkScreens() col.Vec<services.ScreenTarget> {
+    var result = col.NewVec<services.ScreenTarget>()
+    services.ScreenTargetsDefault().Targets().Each(fn(index i32, target services.ScreenTarget) void capture(&result) {
+        discard index
+        if target.OnNetwork { result.Push(target.Clone()) }
+    })
+    result
+}
+
+fn digit(value bool) String { if value { "1" } else { "0" } }
+
+fn sidebarSignature(mine col.Vec<services.NearbyDevice>, others col.Vec<services.NearbyDevice>, available bool) String {
+    var signature = ""
+    mine.Each(fn(index i32, device services.NearbyDevice) void capture(&signature) {
+        discard index
+        signature += device.Id + "|" + device.Name + "|" + digit(device.Reachable) + "|" + format.I32(device.Battery) + "|" +
+            format.I32(device.NotificationCount) + ";"
+    })
+    signature += "#"
+    others.Each(fn(index i32, device services.NearbyDevice) void capture(&signature) {
+        discard index
+        signature += device.Id + "|" + device.Name + "|" + device.PairState + ";"
+    })
+    signature += "#"
+    networkScreens().Each(fn(index i32, target services.ScreenTarget) void capture(&signature) {
+        discard index
+        signature += target.Id + "|" + target.Name + "|" + digit(services.ScreenTargetsDefault().IsShowing(target)) + ";"
+    })
+    signature + digit(available)
+}
+
+fn welcomePage() sinty.WelcomePage {
+    const welcome = sinty.NewWelcomePage("dev.sinty.Nearby", tr("Nearby"), tr("Files, links, messages, notifications and clipboard with your phone."))
+    welcome.AddAction("singularity-share-send-files", tr("Send Files"), tr("To a phone or computer nearby"), fn() void {
+        withWindow(fn(window NearbyWindow) void { window.SendFiles("") })
+    })
+    welcome.AddAction("singularity-share-link", tr("Send Link"), tr("Open a web page on your phone"), fn() void { SendLink("") })
+    welcome.AddAction("phone", tr("Pair a Device"), tr("KDE Connect on Android and iPhone, GSConnect on computers"), fn() void {
+        withWindow(fn(window NearbyWindow) void { window.ShowPairing("") })
+    })
+    welcome
+}
+
+/// Makes the window of the application.
+fn NewNearbyWindow(host sinty.AppHost) NearbyWindow {
+    const shell = host.NewWindow(tr("Nearby"), 1040, 740)
+    const sidebar = sinty.NewAppSidebar(240)
+    shell.SetSidebar(sidebar.Root)
+    shell.SetSidebarVisible(true)
+    const stack = sit.NewStack()
+    stack.SetTransitionType(.Crossfade)
+    stack.SetTransitionDuration(sinty.DurationMs(.Medium))
+    discard stack.AddNamed(welcomePage().Root, "welcome")
+    const unavailable = sinty.NewStatusPage("dev.sinty.Nearby", tr("Nearby Is Not Available"), tr("The Nearby service is not installed or turned off."))
+    discard stack.AddNamed(unavailable.Root, "unavailable")
+    const views = windowViews {
+        device = NewDeviceView() messages = NewMessagesView() notifications = NewNotificationsView() received = NewReceivedView()
+        pairing = NewPairingView() screen = NewScreenView()
+    }
+    discard stack.AddNamed(views.device.w.root, "device")
+    discard stack.AddNamed(views.messages.w.root, "messages")
+    discard stack.AddNamed(views.notifications.w.root, "notifications")
+    discard stack.AddNamed(views.received.w.root, "received")
+    discard stack.AddNamed(views.pairing.w.root, "pairing")
+    discard stack.AddNamed(views.screen.w.root, "screen")
+    shell.SetContent(stack)
+
+    const messages = views.messages.Clone()
+    const window = NearbyWindow {
+        w = windowWidgets {
+            shell = shell sidebar = sidebar stack = stack
+            back = shell.AddBubbleIcon("go-previous-symbolic", tr("Back"), fn() void { withWindow(fn(window NearbyWindow) void { window.goBack() }) })
+            newMessage = shell.AddBubbleIcon("mail-message-new-symbolic", tr("New Message"), fn() void capture($messages) { messages.NewMessage() })
+            folder = shell.AddBubbleIcon("folder-open-symbolic", tr("Open Received Files Folder"), fn() void { OpenReceiveFolder() })
+            clear = shell.AddBubbleText(tr("Clear History"), host.Emitter(), clearHistoryCode())
+        }
+        views = views
+        state = cells.NewCell<windowState>(windowState {
+            selected = "" pendingShow = "" pendingPage = "" signature = "" history = texts.NewList() rows = col.NewMap<sinty.SidebarRow>()
+        })
+    }
+    connectWindow(window)
+    window.sync()
+    window.updateBubbles()
+    window
+}
+
+fn connectWindow(window NearbyWindow) void {
+    const shell = window.w.shell
+    const native = shell.Window
+    shell.AddCommand("close", fn() void capture(native) { native.Close() })
+    const files = window.Clone()
+    shell.AddCommand("send-files", fn() void capture($files) { files.SendFiles(files.deviceOnPage()) })
+    const link = window.Clone()
+    shell.AddCommand("send-link", fn() void capture($link) { SendLink(link.deviceOnPage()) })
+    const pair = window.Clone()
+    shell.AddCommand("pair", fn() void capture($pair) { pair.ShowPairing("") })
+    const received = window.Clone()
+    shell.AddCommand("received", fn() void capture($received) { received.ShowReceived(true) })
+    shell.AddCommand("toggle-sidebar", fn() void capture(shell) { shell.SetSidebarVisible(!shell.SidebarVisible()) })
+    const back = window.Clone()
+    shell.AddCommand("back", fn() void capture($back) { back.goBack() })
+
+    const turned = window.Clone()
+    discard window.w.stack.OnVisibleChildName(fn() void capture($turned) { turned.updateBubbles() })
+    const client = services.NearbyClientDefault()
+    const changed = window.Clone()
+    client.OnChanged(fn() void capture($changed) { changed.sync() })
+    const asked = window.Clone()
+    client.OnPairRequested(fn(id String, name String, code String) void capture($asked) {
+        discard name
+        discard code
+        if !asked.w.stack.IsAlive() { return }
+        if asked.w.shell.Window.IsActive() || asked.page() == "pairing" { asked.ShowPairing(id) }
+    })
+    const screens = services.ScreenTargetsDefault()
+    const listed = window.Clone()
+    screens.OnChanged(fn() void capture($listed) { listed.sync() })
+    screens.Search()
+}

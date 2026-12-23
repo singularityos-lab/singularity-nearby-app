@@ -1,0 +1,93 @@
+package main
+
+import sinty
+import sit
+import texts
+
+/// The dashed area of a device page: files dropped on it are sent, a click chooses them.
+struct DropZone {
+    Root sit.Box
+    title sit.Label
+
+    fn SetDeviceName(self, name String) void { self.title.SetLabel(fill(tr("Drop Files Here to Send Them to %s"), name)) }
+}
+
+/// Makes a drop area with what to do with dropped files and with a click.
+fn NewDropZone($dropped fn(texts.List) void, $browse fn() void) DropZone {
+    const root = sit.NewBox(.Vertical, 0)
+    const inner = sit.NewBox(.Vertical, 6)
+    inner.AddCssClass("nearby-drop")
+    inner.SetMarginTop(2)
+    inner.SetMarginBottom(2)
+    const icon = sit.NewImageFromIconName("singularity-share-send-files")
+    icon.SetPixelSize(40)
+    inner.Append(icon)
+    const title = sit.NewLabel("")
+    title.AddCssClass("heading")
+    title.SetWrap(true)
+    title.SetJustify(.Center)
+    inner.Append(title)
+    const hint = sit.NewLabel(tr("Or choose files to send"))
+    hint.AddCssClass("dim-label")
+    hint.SetWrap(true)
+    hint.SetJustify(.Center)
+    inner.Append(hint)
+    const bin = sinty.NewMotionBin(inner)
+    root.Append(bin.Widget)
+    const click = sit.NewGestureClick()
+    discard click.OnReleased(fn(count i32, x f64, y f64) void capture($browse) {
+        discard count
+        discard x
+        discard y
+        browse()
+    })
+    inner.AddController(click)
+    inner.SetCursor(sit.NewCursorFromName("pointer"))
+    AttachDrop(inner, $dropped, .Some(bin))
+    DropZone { Root = root title = title }
+}
+
+fn springScale(bin Option<sinty.MotionBin>, scale f64) void {
+    match bin {
+        Some(found): { discard sinty.SpringTo<sinty.MotionBin>(found, "scale", scale, .Snappy, .None) }
+        None: {}
+    }
+}
+
+/// Lets a widget take files, and grows a bin around it while they hover.
+fn AttachDrop(target sit.Widget, $dropped fn(texts.List) void, bounce Option<sinty.MotionBin>) void {
+    const widget = target.AsWidget()
+    const drop = sit.NewDropTarget(sit.ContentTypeFileList(), sit.DragActionCopy())
+    const entering = copyBin(bounce)
+    discard drop.OnEnter(fn(x f64, y f64) u32 capture(widget, entering) {
+        discard x
+        discard y
+        widget.AddCssClass("nearby-drop-hover")
+        springScale(entering, 1.02)
+        sit.DragActionCopy()
+    })
+    const leaving = copyBin(bounce)
+    discard drop.OnLeave(fn() void capture(widget, leaving) {
+        widget.RemoveCssClass("nearby-drop-hover")
+        springScale(leaving, 1.0)
+    })
+    const landing = copyBin(bounce)
+    discard drop.OnDrop(fn(value sit.ContentValue, x f64, y f64) bool capture(widget, landing, $dropped) {
+        discard x
+        discard y
+        widget.RemoveCssClass("nearby-drop-hover")
+        springScale(landing, 1.0)
+        const files = texts.Lines(value.Uris)
+        if files.Len() == 0 { return false }
+        dropped(files)
+        true
+    })
+    widget.AddController(drop)
+}
+
+fn copyBin(bin Option<sinty.MotionBin>) Option<sinty.MotionBin> {
+    match bin {
+        Some(found): .Some(found)
+        None: .None
+    }
+}
