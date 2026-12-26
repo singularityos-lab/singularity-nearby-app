@@ -2,9 +2,9 @@
 
 > [!IMPORTANT]
 > Report bugs and request features in the
-> [Singularity Desktop tracker](https://github.com/singularityos-lab/singularity-desktop/issues/new/choose).
+> [Sinty Desktop tracker](https://github.com/singularityos-lab/singularity-desktop/issues/new/choose).
 
-Nearby for the [Singularity Desktop Environment](https://github.com/singularityos-lab): your phone and nearby devices: files, messages and notifications.
+Nearby for the [Sinty Desktop Environment](https://github.com/singularityos-lab): your phone and nearby devices: files, messages and notifications.
 
 ## Requirements
 
