@@ -1,12 +1,16 @@
 [Desktop Entry]
 Name=Nearby
 Comment=Your phone and nearby devices: files, messages and notifications
+Comment[es]=Tu teléfono y los dispositivos cercanos: archivos, mensajes y notificaciones
+Comment[it]=Il telefono e i dispositivi vicini: file, messaggi e notifiche
 Exec=singularity-nearby-app
 Icon=dev.sinty.Nearby
 Terminal=false
 Type=Application
 Categories=Network;FileTransfer;
 Keywords=phone;android;iphone;kde connect;gsconnect;sms;messages;send;files;pair;
+Keywords[es]=teléfono;android;iphone;kde connect;gsconnect;sms;mensajes;enviar;archivos;vincular;
+Keywords[it]=telefono;android;iphone;kde connect;gsconnect;sms;messaggi;invia;file;associa;
 StartupWMClass=dev.sinty.Nearby
 StartupNotify=true
 X-Singularity-App=dev.sinty.Nearby
@@ -16,15 +20,21 @@ Actions=send-files;pair-device;received-files;
 
 [Desktop Action send-files]
 Name=Send Files
+Name[es]=Enviar archivos
+Name[it]=Invia file
 Icon=document-send-symbolic
 Exec=singularity-nearby-app --page send-files
 
 [Desktop Action pair-device]
 Name=Pair a Device
+Name[es]=Vincular un dispositivo
+Name[it]=Associa un dispositivo
 Icon=list-add-symbolic
 Exec=singularity-nearby-app --page pair
 
 [Desktop Action received-files]
 Name=Received Files
+Name[es]=Archivos recibidos
+Name[it]=File ricevuti
 Icon=folder-download-symbolic
 Exec=singularity-nearby-app --page received

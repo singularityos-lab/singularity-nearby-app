@@ -1,0 +1,491 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: singularity-nearby-app\n"
+"Language: it\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+#, c-format
+msgid "%d minute ago"
+msgid_plural "%d minutes ago"
+msgstr[0] "%d minuto fa"
+msgstr[1] "%d minuti fa"
+
+#, c-format
+msgid "%d notification from the phone"
+msgid_plural "%d notifications from the phone"
+msgstr[0] "%d notifica dal telefono"
+msgstr[1] "%d notifiche dal telefono"
+
+#, c-format
+msgid "%d%%"
+msgstr "%d%%"
+
+#, c-format
+msgid "%d%%, charging"
+msgstr "%d%%, in carica"
+
+#, c-format
+msgid "%s Wants to Pair"
+msgstr "%s vuole associarsi"
+
+#, c-format
+msgid "%s is not nearby. Open KDE Connect on it."
+msgstr "%s non è nelle vicinanze. Apri KDE Connect sul dispositivo."
+
+#, c-format
+msgid "%s of %s"
+msgstr "%s di %s"
+
+#, c-format
+msgid "%s, %s"
+msgstr "%s, %s"
+
+#, c-format
+msgid "%s, on %s"
+msgstr "%s, su %s"
+
+msgid "Accept"
+msgstr "Accetta"
+
+msgid "Accept Files Without Asking"
+msgstr "Accetta i file senza chiedere"
+
+#, c-format
+msgid "Accept on %s if it shows the same code."
+msgstr "Accetta su %s se mostra lo stesso codice."
+
+msgid "Add by Address"
+msgstr "Aggiungi per indirizzo"
+
+#, c-format
+msgid "Ask %s to pair. Both devices will show a code to compare."
+msgstr "Chiedi a %s di associarsi. Entrambi i dispositivi mostreranno un codice da confrontare."
+
+msgid "Available Devices"
+msgstr "Dispositivi disponibili"
+
+msgid "Away"
+msgstr "Lontano"
+
+msgid "Back"
+msgstr "Indietro"
+
+#, c-format
+msgid "Can't show the screen: %s"
+msgstr "Impossibile mostrare lo schermo: %s"
+
+msgid "Cancel"
+msgstr "Annulla"
+
+msgid "Choose the device to send to."
+msgstr "Scegli il dispositivo a cui inviare."
+
+msgid "Clear History"
+msgstr "Cancella cronologia"
+
+msgid "Close Window"
+msgstr "Chiudi finestra"
+
+#, c-format
+msgid "Code %s"
+msgstr "Codice %s"
+
+msgid "Connect"
+msgstr "Connetti"
+
+msgid "Connected"
+msgstr "Connesso"
+
+msgid "Connected over the local network"
+msgstr "Connesso sulla rete locale"
+
+msgid "Connecting…"
+msgstr "Connessione…"
+
+msgid "Continue"
+msgstr "Continua"
+
+msgid "Copy on one device, paste on the other"
+msgstr "Copia su un dispositivo, incolla sull'altro"
+
+msgid "Decline"
+msgstr "Rifiuta"
+
+msgid "Dismiss"
+msgstr "Ignora"
+
+#, c-format
+msgid "Drop Files Here to Send Them to %s"
+msgstr "Trascina qui i file per inviarli a %s"
+
+msgid "Earlier"
+msgstr "Precedenti"
+
+msgid "Edit"
+msgstr "Modifica"
+
+msgid "Failed"
+msgstr "Non riuscito"
+
+msgid "Features"
+msgstr "Funzioni"
+
+msgid "File"
+msgstr "File"
+
+msgid "Files from this device go straight to the Received Files folder"
+msgstr "I file di questo dispositivo vanno direttamente nella cartella File ricevuti"
+
+msgid "Files, links, messages, notifications and clipboard with your phone."
+msgstr "File, link, messaggi, notifiche e appunti con il tuo telefono."
+
+msgid "For a device the network hides from discovery."
+msgstr "Per un dispositivo che la rete non rende visibile."
+
+#, c-format
+msgid "From %s, %s, %s"
+msgstr "Da %s, %s, %s"
+
+msgid "Get KDE Connect for Your Phone"
+msgstr "Scarica KDE Connect per il telefono"
+
+msgid "ID"
+msgstr "ID"
+
+msgid "IP Address or Host Name"
+msgstr "Indirizzo IP o nome host"
+
+msgid "Just now"
+msgstr "Proprio ora"
+
+msgid "KDE Connect on Android and iPhone, GSConnect on computers"
+msgstr "KDE Connect su Android e iPhone, GSConnect sui computer"
+
+msgid "Keep KDE Connect open on the phone."
+msgstr "Tieni KDE Connect aperto sul telefono."
+
+msgid "Loading conversations. Keep the phone unlocked the first time."
+msgstr "Caricamento delle conversazioni. Tieni sbloccato il telefono la prima volta."
+
+msgid "Looking for Devices…"
+msgstr "Ricerca di dispositivi…"
+
+msgid "Messages"
+msgstr "Messaggi"
+
+msgid "Moved or deleted"
+msgstr "Spostato o eliminato"
+
+msgid "My Devices"
+msgstr "I miei dispositivi"
+
+msgid "Nearby"
+msgstr "Nearby"
+
+msgid "Nearby Is Not Available"
+msgstr "Nearby non è disponibile"
+
+msgid "Nearby Settings"
+msgstr "Impostazioni di Nearby"
+
+msgid "New Message"
+msgstr "Nuovo messaggio"
+
+msgid "Next"
+msgstr "Successivo"
+
+msgid "No Conversation Selected"
+msgstr "Nessuna conversazione selezionata"
+
+msgid "No Device Connected"
+msgstr "Nessun dispositivo connesso"
+
+msgid "No Notifications"
+msgstr "Nessuna notifica"
+
+msgid "No Received Files"
+msgstr "Nessun file ricevuto"
+
+msgid "No longer found on the network"
+msgstr "Non più presente nella rete"
+
+msgid "No notifications from the phone"
+msgstr "Nessuna notifica dal telefono"
+
+msgid "No paired devices on this network."
+msgstr "Nessun dispositivo associato in questa rete."
+
+msgid "No phone notifications."
+msgstr "Nessuna notifica del telefono."
+
+#, c-format
+msgid "Not connected. Open KDE Connect on %s."
+msgstr "Non connesso. Apri KDE Connect su %s."
+
+msgid "Notifications"
+msgstr "Notifiche"
+
+msgid "Now Playing"
+msgstr "In riproduzione"
+
+msgid "OK"
+msgstr "OK"
+
+msgid "Open"
+msgstr "Apri"
+
+msgid "Open KDE Connect on the phone, or GSConnect on another computer, on the same network. Then pick it below."
+msgstr "Apri KDE Connect sul telefono, o GSConnect su un altro computer, nella stessa rete. Poi sceglilo qui sotto."
+
+msgid "Open Received Files Folder"
+msgstr "Apri la cartella File ricevuti"
+
+msgid "Open a page: pair, received, send-files, send-link, messages or notifications"
+msgstr "Apre una pagina: pair, received, send-files, send-link, messages o notifications"
+
+msgid "Open a web page on your phone"
+msgstr "Apri una pagina web sul telefono"
+
+msgid "Open in a window on this device"
+msgstr "Apri in una finestra su questo dispositivo"
+
+msgid "Opens its desktop in a window you control with this keyboard and pointer"
+msgstr "Apre il suo desktop in una finestra che controlli con questa tastiera e questo puntatore"
+
+msgid "Or choose files to send"
+msgstr "O scegli i file da inviare"
+
+msgid "PAGE"
+msgstr "PAGINA"
+
+msgid "Pair"
+msgstr "Associa"
+
+msgid "Pair a Device"
+msgstr "Associa un dispositivo"
+
+msgid "Pair a Device…"
+msgstr "Associa un dispositivo…"
+
+#, c-format
+msgid "Pair only if %s shows the same code."
+msgstr "Associa solo se %s mostra lo stesso codice."
+
+#, c-format
+msgid "Pair only if %s shows the same code. Computers pair as equals: they can send each other files and messages. Clipboard, notifications and media control stay off until you turn them on."
+msgstr "Associa solo se %s mostra lo stesso codice. I computer si associano alla pari: possono inviarsi file e messaggi. Appunti, notifiche e controllo multimediale restano disattivati finché non li attivi."
+
+msgid "Pair only with devices you know."
+msgstr "Associa solo dispositivi che conosci."
+
+#, c-format
+msgid "Paired with %s"
+msgstr "Associato con %s"
+
+#, c-format
+msgid "Pairing with %s"
+msgstr "Associazione con %s"
+
+msgid "Pause"
+msgstr "Pausa"
+
+msgid "People"
+msgstr "Persone"
+
+msgid "Phone"
+msgstr "Telefono"
+
+msgid "Phone Number"
+msgstr "Numero di telefono"
+
+msgid "Pick a conversation, or start a new message."
+msgstr "Scegli una conversazione, o inizia un nuovo messaggio."
+
+msgid "Play"
+msgstr "Riproduci"
+
+msgid "Previous"
+msgstr "Precedente"
+
+msgid "Quit"
+msgstr "Esci"
+
+msgid "Read and send text messages"
+msgstr "Leggi e invia messaggi di testo"
+
+msgid "Received Files"
+msgstr "File ricevuti"
+
+#, c-format
+msgid "Received, %s"
+msgstr "Ricevuto, %s"
+
+#, c-format
+msgid "Receiving, %s"
+msgstr "Ricezione, %s"
+
+msgid "Remove from List"
+msgstr "Rimuovi dall'elenco"
+
+msgid "Reply"
+msgstr "Rispondi"
+
+msgid "Reply sent"
+msgstr "Risposta inviata"
+
+msgid "Request Pairing"
+msgstr "Richiedi associazione"
+
+msgid "Review"
+msgstr "Revisione"
+
+msgid "Ring"
+msgstr "Fai squillare"
+
+msgid "Screen"
+msgstr "Schermo"
+
+msgid "Screens"
+msgstr "Schermi"
+
+msgid "Send"
+msgstr "Invia"
+
+msgid "Send Files"
+msgstr "Invia file"
+
+#, c-format
+msgid "Send Files to %s"
+msgstr "Invia file a %s"
+
+msgid "Send Files…"
+msgstr "Invia file…"
+
+msgid "Send Link"
+msgstr "Invia link"
+
+msgid "Send Link…"
+msgstr "Invia link…"
+
+msgid "Send Reply"
+msgstr "Invia risposta"
+
+msgid "Send a Link"
+msgstr "Invia un link"
+
+#, c-format
+msgid "Sending to %s"
+msgstr "Invio a %s"
+
+#, c-format
+msgid "Sending, %s"
+msgstr "Invio, %s"
+
+#, c-format
+msgid "Sent, %s"
+msgstr "Inviato, %s"
+
+msgid "Settings"
+msgstr "Impostazioni"
+
+msgid "Share"
+msgstr "Condividi"
+
+msgid "Shared Clipboard"
+msgstr "Appunti condivisi"
+
+msgid "Sharing"
+msgstr "Condivisione"
+
+#, c-format
+msgid "Show %s Here"
+msgstr "Mostra %s qui"
+
+msgid "Show Your Screen"
+msgstr "Mostra il tuo schermo"
+
+msgid "Show a paired device"
+msgstr "Mostra un dispositivo associato"
+
+msgid "Show in Files"
+msgstr "Mostra in File"
+
+msgid "Showing"
+msgstr "In visualizzazione"
+
+msgid "Showing your screen"
+msgstr "Il tuo schermo è visibile"
+
+#, c-format
+msgid "Shows this desktop on %s after it accepts"
+msgstr "Mostra questo desktop su %s dopo che accetta"
+
+msgid "Stop"
+msgstr "Ferma"
+
+msgid "Stop Showing"
+msgstr "Smetti di mostrare"
+
+msgid "Stops sharing files, clipboard and notifications until paired again."
+msgstr "Interrompe la condivisione di file, appunti e notifiche fino a una nuova associazione."
+
+msgid "Text Message"
+msgstr "Messaggio di testo"
+
+msgid "The Nearby service is not installed or turned off."
+msgstr "Il servizio Nearby non è installato o è disattivato."
+
+#, c-format
+msgid "The link opens on %s."
+msgstr "Il link si apre su %s."
+
+msgid "The link opens on the device you choose."
+msgstr "Il link si apre sul dispositivo che scegli."
+
+msgid "This Computer"
+msgstr "Questo computer"
+
+msgid "To"
+msgstr "A"
+
+msgid "To a phone or computer nearby"
+msgstr "A un telefono o computer vicino"
+
+msgid "Today"
+msgstr "Oggi"
+
+msgid "Toggle Sidebar"
+msgstr "Mostra o nascondi la barra laterale"
+
+msgid "Transfers"
+msgstr "Trasferimenti"
+
+msgid "Turned off features ignore everything the device sends for them."
+msgstr "Le funzioni disattivate ignorano tutto ciò che il dispositivo invia per loro."
+
+msgid "Unpair"
+msgstr "Dissocia"
+
+#, c-format
+msgid "Unpair %s?"
+msgstr "Dissociare %s?"
+
+#, c-format
+msgid "Use %s as a Screen"
+msgstr "Usa %s come schermo"
+
+msgid "View"
+msgstr "Visualizza"
+
+msgid "Waiting for your answer"
+msgstr "In attesa della tua risposta"
+
+#, c-format
+msgid "You: %s"
+msgstr "Tu: %s"
+
+msgid "phone"
+msgstr "telefono"
